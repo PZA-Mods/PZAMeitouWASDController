@@ -44,7 +44,7 @@ public static class Driver
     /// <summary>V: the toggle, as in the RE_Kenshi plugin (the user's choice, 2026-11-15, over the Shift-letter rule; V is unbound in Meitou
     /// and the install's controls.cfg). Plain V only: Ctrl+V is the free camera's paste, and Ctrl (orbit) and P (photo mode) are never ours.</summary>
     /// <summary>G: take control of your character under the pointer, as in the plugin; plain G only, unbound in Meitou; only while on.
-    /// (No speed key of ours: the install's controls.cfg binds cycle_run_speed to X and Meitou reads it, so X is Meitou's run speed; the user
+    /// (No speed key of ours: walk / run speed is the game's cycle_run_speed, Numpad 6 by default (the user's own controls.cfg binds it to X); the user
     /// chose that over a copy of it, 2026-11-16.)</summary>
     /// <summary>Z: over-the-shoulder view on / off; N: first person on / off (the plugin had Ctrl and P; the user chose Z and N, 2026-11-16).
     /// Plain keys, unbound in Meitou and the install's controls.cfg; only while on.</summary>
@@ -848,6 +848,7 @@ public static class Driver
         {
             TumbleSystem.SetSteered(null);
             WasdApi.Clear();   // holds end, nothing steered is reported
+            StickSpeed.Off(session);   // the stick's walk / jog is put back (2026-12-04: V with the stick pushed left the character at a jog)
             return;
         }
         Verifier.Tick(Player);   // the dials' checks after a pick (0.10)
@@ -864,6 +865,7 @@ public static class Driver
         {
             StopIfMoving(session, "no character");
             ForgetStuck();
+            StickSpeed.Off(session);   // down, in a bed or a cage, or none selected: the stick's speed is put back
             return;
         }
 
@@ -945,6 +947,7 @@ public static class Driver
         s_takePressed = false; s_followPressed = false; s_followLeader = null; s_lookBack = 0;
         s_reattachedSeen = 0; s_tumbleAskedUntil = long.MinValue; s_waitSince = -1; s_waitLogged = 0;
         s_jumpPressed = false; s_lipSince = -1; s_jumpBuffered = false;
+        StickSpeed.Forget();
         s_speed = 0; s_speedId = default; s_speedAt = default; s_speedTick = -1;
         s_lastWalkable = null; s_lastWalkableOf = default; s_aheadTries = 0;
         s_neckSent = null; s_neckTick = 0;

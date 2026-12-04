@@ -1,4 +1,6 @@
-# PZA's WASD & Controller Support for Meitou (beta 0.11.0)
+# PZA's WASD & Controller Support for Meitou (beta 0.11.4)
+
+**Version 0.11.4 (beta, 2026-12-04):** the walk / jog the left stick sets is always put back, so characters no longer stay stuck at a jog; with the Manual Combat mod the controller moves, dodges and fights again in a fight.
 
 Play Meitou like a third-person game: steer your character yourself with **W A S D** or a **game controller** (Xbox, PlayStation,
 Switch Pro and others), the camera following, with an over-the-shoulder view and a first-person view. Press **V** (or the pad's View / -

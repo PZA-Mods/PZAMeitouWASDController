@@ -110,9 +110,12 @@ public static class ManualCombatLink
 
             s_enabled = iw.GetProperty("Enabled", pub);
             s_active = iw.GetProperty("Active", pub);
-            s_live = iw.GetProperty("Live", pub);
-            s_aimNow = iw.GetProperty("AimNow", pub);
-            s_gamePaused = iw.GetProperty("GamePaused", pub);
+            // Live and GamePaused are private in Manual Combat (0.9.32-0.9.41): the public-only lookup found neither, so the whole controller
+            // fight layer stayed off and the left stick could not move a fighter (2026-12-04, the user: "cannot seem to MOVE ... once a fight
+            // is engaged")
+            s_live = iw.GetProperty("Live", pub | priv);
+            s_aimNow = iw.GetProperty("AimNow", pub | priv);
+            s_gamePaused = iw.GetProperty("GamePaused", pub | priv);
             s_crosshairRay = iw.GetMethod("CrosshairRay", pub);
 
             s_controlled = iw.GetField("s_controlled", priv);
@@ -148,7 +151,8 @@ public static class ManualCombatLink
             s_ctorBlock = tBlock?.GetConstructor([typeof(CharacterId), typeof(bool), typeof(int)]);
             s_blockInPause = tBlock?.GetProperty("InPause");
             var tDodge = asm.GetType("ManualCombat.ManualDodge");
-            s_ctorDodge = tDodge?.GetConstructor([typeof(CharacterId)]);
+            // ManualDodge(CharacterId, int Direction = None) since 0.9.36 (directional dodges); (CharacterId) before
+            s_ctorDodge = tDodge?.GetConstructor([typeof(CharacterId), typeof(int)]) ?? tDodge?.GetConstructor([typeof(CharacterId)]);
             s_dodgeInPause = tDodge?.GetProperty("InPause");
             s_ctorTarget = asm.GetType("ManualCombat.ManualTarget")?.GetConstructor([typeof(CharacterId), typeof(Vector2)]);
             s_ctorLeave = asm.GetType("ManualCombat.ManualLeave")?.GetConstructor([typeof(CharacterId)]);
@@ -158,16 +162,21 @@ public static class ManualCombatLink
 
             s_available = s_enabled is not null && s_active is not null && s_live is not null && s_inFight is not null;
             s_resolved = true;
+            Missing = MissingMembers();
             if (s_available && !s_logged)
             {
                 s_logged = true;
                 Log.Line(Strings.Get("log.manual_combat_linked"));
             }
+            // never silent again: a member Manual Combat renamed or hid is named in the log
+            if (!s_available) Log.Line("WASD Control: ManualCombat found, but the controller fight layer is OFF: not found " + Missing);
+            else if (Missing.Length > 0) Log.Line("WASD Control: ManualCombat linked, but these controller actions are off: not found " + Missing);
         }
         catch (Exception e)
         {
             s_resolved = true;
             s_available = false;
+            ResolveError = e.GetType().Name + ": " + e.Message;
             Log.Exception("ManualCombat resolve", e);
         }
     }
@@ -355,7 +364,10 @@ public static class ManualCombatLink
         // 5. B (without LT): Dodge.
         if (!lt && Pad.WasPressed(PadButton.East))
         {
-            var cmd = s_ctorDodge?.Invoke([id]);
+            // the dodge goes the way the left stick leans (left / right), else back, as A / D do on the keys
+            int lean = AimFromStick(pad.Left);
+            int side = lean == DirLeft || lean == DirRight ? lean : DirNone;
+            var cmd = s_ctorDodge?.GetParameters().Length == 2 ? s_ctorDodge.Invoke([id, side]) : s_ctorDodge?.Invoke([id]);
             s_dodgeInPause?.SetValue(cmd, inPause);
             Enqueue(session, cmd);
             Counters.Add("mc.pad.dodge");
@@ -515,6 +527,32 @@ public static class ManualCombatLink
         if (f is null) return;
         try { f.SetValue(null, value); }
         catch { }
+    }
+
+    /// <summary>The members of Manual Combat the bridge could not find (empty: all found), for the log and the offline check.</summary>
+    public static string Missing { get; private set; } = "";
+
+    /// <summary>Why binding Manual Combat threw (null: it did not), for the offline check.</summary>
+    public static string? ResolveError { get; private set; }
+
+    static string MissingMembers()
+    {
+        var gone = new List<string>();
+        void Need(object? m, string name) { if (m is null) gone.Add(name); }
+        Need(s_enabled, "InputWatch.Enabled"); Need(s_active, "InputWatch.Active"); Need(s_live, "InputWatch.Live"); Need(s_inFight, "Hud.InFight");
+        Need(s_aimNow, "InputWatch.AimNow"); Need(s_gamePaused, "InputWatch.GamePaused"); Need(s_controlled, "InputWatch.s_controlled");
+        Need(s_ctorControl, "ManualControl"); Need(s_ctorMove, "ManualMove"); Need(s_ctorAttack, "ManualAttack"); Need(s_ctorAttackAim, "ManualAttackAim");
+        Need(s_ctorAttackRelease, "ManualAttackRelease"); Need(s_ctorBlock, "ManualBlock"); Need(s_ctorDodge, "ManualDodge"); Need(s_ctorTarget, "ManualTarget");
+        Need(s_ctorLeave, "ManualLeave"); Need(s_ctorSwap, "ManualSwap"); Need(s_ctorShot, "ManualShot"); Need(s_ctorReload, "ManualReload");
+        return string.Join(", ", gone);
+    }
+
+    /// <summary>Offline check only: resolve now against a ManualCombat assembly the check has loaded (no 5 s probe wait).</summary>
+    internal static void ResolveNowForCheck()
+    {
+        s_resolved = false;
+        s_lastProbe = 0;
+        EnsureResolved();
     }
 
     /// <summary>Called on NewWorld: drops cached pad combat state.</summary>
