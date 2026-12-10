@@ -1,0 +1,17 @@
+# PZA's WASD & Controller Support for Meitou - 日本語 (ja). MACHINE-DRAFTED (machine-drafted by Claude for PZA, 2026-11-18):
+# not yet checked by a native speaker. Corrections are welcome and will be credited.
+# Only the ledge, jump and field-of-view texts so far; every other text shows in English. Format: key = text (UTF-8).
+
+setting.ledges.label = 段差のふち
+setting.ledges.hint = 段差のふちで：「止まる」はキャラクターをふちの 75 cm 手前で止めます（従来どおり）。「落ちる」はふちまで歩かせ、さらに押すと転げ落ちます。3 m を超える落下は脚を傷め、高いほど重くなります（高所からだと脚が折れます）。落ちるのは操作中のキャラクターだけです。
+win.ledges = 段差のふちで
+win.ledges_stop = 止まる
+win.ledges_fall = 落ちる
+win.ledges_off = 使用不可
+help.6 = 段差のふち（メインタブ、または 設定 > Mod）：止まる は段差の 75 cm 手前でキャラクターを止めます。落ちる はふちまで歩かせ、さらに押すと、走りの勢いのまま力の抜けた体で転げ落ちます。転げ落ちるのは 1.5 m 以上の段差（ふちや崖の上）だけで、段・階段・縁石では落ちません。ふちに壁・胸壁・手すりがあれば落ちず、その場に立ったままです。3 m までの落下は何も起きません。それを超えると、3 m を超えた 1 m ごとに各脚へ 25 の打撃ダメージ（7 m から脚ごとに 100、9 m から最大 150）：高い落下は脚を折り、治るまで這って進みます。落下で脚がちぎれたり死んだりすることはありません。落ちるのは操作中のキャラクターだけで、ほかの誰も落ちません。落下は一度に一回、次まで 3 秒、どの落下も 6 秒以内に終わり、そのあとゲーム本来の起き上がりをします。転げている間、ゲームはそのキャラクターを倒れているものとして扱います（敵が見逃すことがあり、抜いた武器はしまわれます）。初期設定はオフ。Meitou の更新でこの機能が頼る部分が変わると、落ちる は使用不可と表示され、従来どおり段差の手前で止まります。
+setting.jump.label = ジャンプ
+setting.jump.hint = オン：Shift+U（または照準の下に何もないときにコントローラーの下ボタン）でジャンプ。方向を押していると平らな地面やゆるい坂で前へ跳ぶ。オフ：ジャンプは一切なく、下ボタンは以前どおり安全な行動のみ。
+setting.fov.label = 肩越し視点の視野角
+setting.fov.hint = 肩越し視点の見える広さ（度）。ゲームのカメラは Meitou 0.27 から 45、それ以前は 50。フォトモードと PZA's Camera はそれぞれのレンズを保ちます。
+setting.firstfov.label = 一人称視点の視野角
+setting.firstfov.hint = 一人称視点の見える広さ（度）。ゲームのカメラは Meitou 0.27 から 45（それ以前は 50）、約 90 で広く見渡せて狙いやすくなります。フォトモードと PZA's Camera はそれぞれのレンズを保ちます。

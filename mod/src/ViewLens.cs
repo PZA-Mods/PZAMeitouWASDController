@@ -17,7 +17,7 @@
 //                    ours is not given back over.
 //   Blind spot       a lens set by someone else to exactly ours looks like ours (fuzz seed 361952058: the view at 50, leaving the dev free
 //                    camera resets the lens to 50, then the view hands back the 40 it had read). Harmless in play: in the views nothing but
-//                    Meitou's default 50 is the game's lens (PZA's Camera stands down).
+//                    Meitou's default (50 up to 0.26, 45 from 0.27) is the game's lens (PZA's Camera stands down).
 using Meitou.Game.Rendering.Frame;
 
 namespace PZA.WASDControl.Meitou;

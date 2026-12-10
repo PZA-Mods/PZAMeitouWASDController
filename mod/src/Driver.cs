@@ -826,7 +826,8 @@ public static class Driver
         if (carrying) Counters.Add("view.carrying");
         float groundRefY = feet.Y + (float)Settings.ShoulderHeight;
         var (target, distance) = Views.Pose(Views.Current, feet, head, camera.Yaw, pitch, Keys.ShoulderSign, carrying,
-            (float)Settings.ShoulderHeight, camera.FieldOfView, (x, z) => Access.EyeGroundAt(session.Camera, x, z, groundRefY));
+            (float)Settings.ShoulderHeight, camera.FieldOfView, (x, z) => Access.ShoulderGroundAt(session.Camera, x, z, groundRefY),
+            (float)Settings.ShoulderDistance);
         camera.Target = target;
         camera.Distance = distance;
         Counters.Add("view.frames");

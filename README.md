@@ -1,6 +1,8 @@
-# PZA's WASD & Controller Support for Meitou (beta 0.11.4)
+# PZA's WASD & Controller Support for Meitou (beta 0.11.5)
 
-**Version 0.11.4 (beta, 2026-12-04):** the walk / jog the left stick sets is always put back, so characters no longer stay stuck at a jog; with the Manual Combat mod the controller moves, dodges and fights again in a fight.
+**Version 0.11.5 (beta, 2026-12-07):** the over-the-shoulder camera no longer jumps onto gates and arches, and a new **Over-the-shoulder distance** setting (1.2 to 6 m, default 2) sets how far behind you it sits. Runs on Meitou 0.26.3 nightlies and 0.27.0; the jump shows over leftover combat poses on 0.27.0; the field-of-view hints say 45 degrees from Meitou 0.27.
+
+**0.11.4 (2026-12-04):** the walk / jog the left stick sets is always put back, so characters no longer stay stuck at a jog; with the Manual Combat mod the controller moves, dodges and fights again in a fight.
 
 Play Meitou like a third-person game: steer your character yourself with **W A S D** or a **game controller** (Xbox, PlayStation,
 Switch Pro and others), the camera following, with an over-the-shoulder view and a first-person view. Press **V** (or the pad's View / -

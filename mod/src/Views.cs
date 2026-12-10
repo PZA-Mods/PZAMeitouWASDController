@@ -24,6 +24,19 @@ public static class Views
     /// <summary>Over-the-shoulder: the boom, the height of the look point above the feet and its shift to the right (the plugin's ini
     /// defaults OtsDistance 20, OtsHeight 15, OtsSide 4, in Kenshi's units, which Meitou keeps).</summary>
     public const float ShoulderDistance = 20, ShoulderHeight = 15, ShoulderSide = 4;
+    /// <summary>
+    /// How far above the look point a map feature's top may be and still count as ground for the over-the-shoulder eye (2 m). 0.11.5: a rock or a
+    /// low wall behind the walker still lifts the eye over it; a gate or an arch overhead no longer does (it lifted the eye onto its top).
+    /// </summary>
+    public const float FeatureLift = 20;
+
+    /// <summary>The ground the eye keeps above (pure): the terrain / floor <paramref name="ground"/>, raised by <paramref name="feature"/> only when
+    /// that top is finite and at most <see cref="FeatureLift"/> above <paramref name="refY"/>.</summary>
+    public static float CameraGround(float ground, float? feature, float refY)
+    {
+        if (feature is not { } f || !float.IsFinite(f) || !float.IsFinite(refY) || f > refY + FeatureLift) return ground;
+        return float.IsFinite(ground) ? MathF.Max(ground, f) : f;
+    }
     /// <summary>First person: how far in front of the head bone the eye sits (out of the face), and the tiny boom that puts the eye there.
     /// 0.10.1 (user 2026-11-18: "EVER SO SLIGHTLY a little too far ahead ... when RUNNING in first person, the hands come up and seemingly
     /// clip through your cam"): 2 -> 1.5, five centimetres back, so the running arms stay in front of the near plane and more of the
@@ -121,9 +134,11 @@ public static class Views
     /// The over-the-shoulder boom: full while looking level or down; looking up it shortens so the eye stays above the ground (the eye sits
     /// below the look point by boom * sin(-pitch)), as a game camera pulls in when it tilts up: at most height - clearance below the look point.
     /// </summary>
-    public static float ShoulderBoom(float pitch, bool carrying = false, float shoulderHeight = ShoulderHeight, float clearance = 4f)
+    public static float ShoulderBoom(float pitch, bool carrying = false, float shoulderHeight = ShoulderHeight, float clearance = 4f,
+        float shoulderDistance = ShoulderDistance)
     {
-        float distance = carrying ? CarryShoulderDistance : ShoulderDistance;
+        float d = float.IsFinite(shoulderDistance) ? Math.Clamp(shoulderDistance, (float)DcSettings.MinShoulderDistance, (float)DcSettings.MaxShoulderDistance) : ShoulderDistance;
+        float distance = carrying ? CarryShoulderDistance + (d - ShoulderDistance) : d;   // carrying keeps its extra 1.2 m on top
         float h = float.IsFinite(shoulderHeight) ? Math.Clamp(shoulderHeight, (float)DcSettings.MinShoulderHeight, (float)DcSettings.MaxShoulderHeight) : ShoulderHeight;
         float height = carrying ? CarryShoulderHeight + (h - ShoulderHeight) : h;
         float down = -MathF.Sin(pitch);
@@ -139,7 +154,7 @@ public static class Views
     /// and slopes never clip through the ground into the underworld ocean.
     /// </summary>
     public static (Vector3 Target, float Distance) Pose(View view, Vector3 feet, Vector3? head, float yaw, float pitch, float side = 1, bool carrying = false,
-        float shoulderHeight = ShoulderHeight, float fovRad = 0, Func<float, float, float>? groundAt = null)
+        float shoulderHeight = ShoulderHeight, float fovRad = 0, Func<float, float, float>? groundAt = null, float shoulderDistance = ShoulderDistance)
     {
         var back = new Vector3(MathF.Cos(pitch) * MathF.Sin(yaw), MathF.Sin(pitch), MathF.Cos(pitch) * MathF.Cos(yaw));
         var right = new Vector3(MathF.Cos(yaw), 0, -MathF.Sin(yaw));
@@ -149,7 +164,7 @@ public static class Views
             float h = float.IsFinite(shoulderHeight) ? Math.Clamp(shoulderHeight, (float)DcSettings.MinShoulderHeight, (float)DcSettings.MaxShoulderHeight) : ShoulderHeight;
             float height = carrying ? CarryShoulderHeight + (h - ShoulderHeight) : h;
             float shift = carrying ? CarryShoulderSide : ShoulderSide;
-            float distance = ShoulderBoom(pitch, carrying, h, clearance);
+            float distance = ShoulderBoom(pitch, carrying, h, clearance, shoulderDistance);
             var target = feet + new Vector3(0, height, 0) + right * (shift * side);
             if (groundAt is not null)
             {

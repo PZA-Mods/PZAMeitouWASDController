@@ -41,8 +41,10 @@ public static class WasdWindow
                 L.Button("LookLess", 0.03, 0.230, 0.12, 0.046), L.Slider("LookSlider", 0.17, 0.230, 0.66, 0.046, range: LookPositions, pos: LookPos(Driver.Settings.LookScale)), L.Button("LookMore", 0.85, 0.230, 0.12, 0.046),
                 L.Text("lbFov", 0.03, 0.282, 0.94, 0.032),
                 L.Button("FovLess", 0.03, 0.316, 0.12, 0.046), L.Slider("FovSlider", 0.17, 0.316, 0.66, 0.046, range: FovPositions, pos: FovPos(FovNow)), L.Button("FovMore", 0.85, 0.316, 0.12, 0.046),
-                L.Text("lbHeight", 0.03, 0.368, 0.94, 0.032),
-                L.Button("HeightLess", 0.03, 0.402, 0.12, 0.046), L.Slider("HeightSlider", 0.17, 0.402, 0.66, 0.046, range: HeightPositions, pos: HeightPos(Driver.Settings.ShoulderHeight)), L.Button("HeightMore", 0.85, 0.402, 0.12, 0.046),
+                // 0.11.5: height and distance share the row (the tab is full), each with its own - / slider / +
+                L.Text("lbHeight", 0.03, 0.368, 0.455, 0.032), L.Text("lbDistance", 0.515, 0.368, 0.455, 0.032),
+                L.Button("HeightLess", 0.03, 0.402, 0.08, 0.046), L.Slider("HeightSlider", 0.12, 0.402, 0.275, 0.046, range: HeightPositions, pos: HeightPos(Driver.Settings.ShoulderHeight)), L.Button("HeightMore", 0.405, 0.402, 0.08, 0.046),
+                L.Button("DistanceLess", 0.515, 0.402, 0.08, 0.046), L.Slider("DistanceSlider", 0.605, 0.402, 0.275, 0.046, range: DistancePositions, pos: DistancePos(Driver.Settings.ShoulderDistance)), L.Button("DistanceMore", 0.89, 0.402, 0.08, 0.046),
                 L.Text("lbSteer", 0.03, 0.454, 0.94, 0.032),
                 L.Button("Steer30", 0.03, 0.488, 0.2175, 0.046), L.Button("Steer40", 0.2708, 0.488, 0.2175, 0.046), L.Button("Steer60", 0.5117, 0.488, 0.2175, 0.046), L.Button("Steer80", 0.7525, 0.488, 0.2175, 0.046),
                 L.Text("lbInvert", 0.03, 0.540, 0.94, 0.032),
@@ -137,6 +139,9 @@ public static class WasdWindow
         b.Text["lbHeight"] = Strings.Format("win.shoulder_height", Math.Round(HeightAt(HeightPos(s.ShoulderHeight))));
         b.Text["HeightLess"] = Strings.Get("win.less");
         b.Text["HeightMore"] = Strings.Get("win.more");
+        b.Text["lbDistance"] = Strings.Format("win.shoulder_distance", Math.Round(DistanceAt(DistancePos(s.ShoulderDistance))));
+        b.Text["DistanceLess"] = Strings.Get("win.less");
+        b.Text["DistanceMore"] = Strings.Get("win.more");
         b.Text["lbInvert"] = Strings.Get("win.invert");
         b.Text["InvertOff"] = Pick("win.off", !s.InvertLook);
         b.Text["InvertOn"] = Pick("win.on", s.InvertLook);
@@ -205,9 +210,12 @@ public static class WasdWindow
             case "FovMore": SetFov(FovPos(FovNow) + 1, "+"); break;
             case "HeightLess": SetHeight(HeightPos(Driver.Settings.ShoulderHeight) - 1, "-"); break;
             case "HeightMore": SetHeight(HeightPos(Driver.Settings.ShoulderHeight) + 1, "+"); break;
+            case "DistanceLess": SetDistance(DistancePos(Driver.Settings.ShoulderDistance) - 1, "-"); break;
+            case "DistanceMore": SetDistance(DistancePos(Driver.Settings.ShoulderDistance) + 1, "+"); break;
             case "scroll" when e.Widget == "LookSlider": SetLook((int)Math.Round(e.Value), null); break;
             case "scroll" when e.Widget == "FovSlider": SetFov((int)Math.Round(e.Value), null); break;
             case "scroll" when e.Widget == "HeightSlider": SetHeight((int)Math.Round(e.Value), null); break;
+            case "scroll" when e.Widget == "DistanceSlider": SetDistance((int)Math.Round(e.Value), null); break;
             case "Steer30": Driver.SetSetting(nameof(DcSettings.SteerDistance), 30f); break;
             case "Steer40": Driver.SetSetting(nameof(DcSettings.SteerDistance), 40f); break;
             case "Steer60": Driver.SetSetting(nameof(DcSettings.SteerDistance), 60f); break;
@@ -243,6 +251,9 @@ public static class WasdWindow
     public static double FovAt(int pos) => DcSettings.MinFov + Math.Clamp(pos, 0, FovPositions - 1) * DcSettings.FovStep;
     public static int HeightPos(double height) => (int)Math.Round(((double.IsFinite(height) ? Math.Clamp(height, DcSettings.MinShoulderHeight, DcSettings.MaxShoulderHeight) : Views.ShoulderHeight) - DcSettings.MinShoulderHeight) / DcSettings.ShoulderHeightStep);
     public static double HeightAt(int pos) => DcSettings.MinShoulderHeight + Math.Clamp(pos, 0, HeightPositions - 1) * DcSettings.ShoulderHeightStep;
+    public static int DistancePositions => (int)Math.Round((DcSettings.MaxShoulderDistance - DcSettings.MinShoulderDistance) / DcSettings.ShoulderDistanceStep) + 1;
+    public static int DistancePos(double d) => (int)Math.Round(((double.IsFinite(d) ? Math.Clamp(d, DcSettings.MinShoulderDistance, DcSettings.MaxShoulderDistance) : Views.ShoulderDistance) - DcSettings.MinShoulderDistance) / DcSettings.ShoulderDistanceStep);
+    public static double DistanceAt(int pos) => DcSettings.MinShoulderDistance + Math.Clamp(pos, 0, DistancePositions - 1) * DcSettings.ShoulderDistanceStep;
 
     /// <summary>The field-of-view row sets the first-person view's lens while first person is on, else the over-the-shoulder view's (fp-fov).</summary>
     internal static bool FirstShown => Views.Current == View.First;
@@ -251,7 +262,7 @@ public static class WasdWindow
     internal static double FovNow => FirstShown ? Driver.Settings.FirstFov : Driver.Settings.ShoulderFov;
 
     static int s_sliderLogs;
-    static double s_shownLook = double.NaN, s_shownFov = double.NaN, s_shownHeight = double.NaN;
+    static double s_shownLook = double.NaN, s_shownFov = double.NaN, s_shownHeight = double.NaN, s_shownDistance = double.NaN;
 
     /// <summary>The look slider or its - / + moved (button: the slider is moved to match).</summary>
     static void SetLook(int pos, string? button)
@@ -287,12 +298,23 @@ public static class WasdWindow
         if (++s_sliderLogs <= 40) Log.Line($"WASD Control: over-the-shoulder height {v:0} ({button ?? "the slider"})");
     }
 
+    /// <summary>The over-the-shoulder distance slider or its - / + moved (0.11.5).</summary>
+    static void SetDistance(int pos, string? button)
+    {
+        double v = DistanceAt(pos);
+        if (v == Driver.Settings.ShoulderDistance) return;
+
+        Driver.SetSetting(nameof(DcSettings.ShoulderDistance), v);
+        Counters.Add("window.shoulder_distance");
+        if (++s_sliderLogs <= 40) Log.Line($"WASD Control: over-the-shoulder distance {v:0} ({button ?? "the slider"})");
+    }
+
     /// <summary>Once a frame: the sliders follow their settings when they changed elsewhere (the - / + buttons, Settings > Mods).</summary>
     static void FollowSliders()
     {
         if (!Window.IsOpen)
         {
-            s_shownLook = s_shownFov = s_shownHeight = double.NaN;
+            s_shownLook = s_shownFov = s_shownHeight = s_shownDistance = double.NaN;
             return;
         }
 
@@ -311,6 +333,11 @@ public static class WasdWindow
         {
             s_shownHeight = st.ShoulderHeight;
             Window.SetSlider("HeightSlider", HeightPos(st.ShoulderHeight));
+        }
+        if (st.ShoulderDistance != s_shownDistance)
+        {
+            s_shownDistance = st.ShoulderDistance;
+            Window.SetSlider("DistanceSlider", DistancePos(st.ShoulderDistance));
         }
     }
 

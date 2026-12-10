@@ -8,6 +8,7 @@ using Meitou.Game.Host;
 using Meitou.Game.Host.Input;
 using Meitou.Game.Rendering.Frame;
 using Meitou.Simulation;
+using PZA.MeitouUi;
 
 namespace PZA.WASDControl.Meitou;
 
@@ -248,7 +249,8 @@ public static class Access
             return;
         }
 
-        MouseLook = Need(AccessTools.Method(host, "MouseLook", Type.EmptyTypes), "GameHost.MouseLook()", missing);
+        // GameHost's own up to Meitou 0.26.3-nightly.20261205; the nightly .2 moved it to the HostInput in host.Input (found by shape)
+        MouseLook = Need(PzaHostShape.Find(host, "MouseLook", Type.EmptyTypes, out _, typeof(bool)), "GameHost.MouseLook() (or the input helper's)", missing);
         PlaceSceneCameras = Need(AccessTools.Method(loop, "PlaceSceneCameras", Type.EmptyTypes), "GameLoop.PlaceSceneCameras()", missing);
         s_loopWindow = Field(loop, "_window", missing);
         s_loopMice = Field(loop, "_mice", missing);
@@ -357,6 +359,8 @@ public static class Access
     /// <summary>GameHost.DrawnPosition(CharacterSnapshot) and GameHost.Tracked(CharacterSnapshot): where a character is drawn this frame, and the
     /// one the camera centres on for it (a carried body: its carrier).</summary>
     static MethodInfo s_drawnPosition = null!, s_tracked = null!;
+    /// <summary>The field or property that reaches the owner of each (null = GameHost itself; 0.26.3 nightly .2: host.Characters).</summary>
+    static MemberInfo? s_drawnVia, s_trackedVia;
     /// <summary>PlayerInterface.StealthView and its DrawnHead (Func&lt;CharacterId, Vector3?&gt;: the drawn "Bip01 Head" bone, set by GameHost).</summary>
     static PropertyInfo s_stealthView = null!, s_drawnHead = null!;
 
@@ -375,8 +379,9 @@ public static class Access
         if (s_scenarioHost is null) missing.Add("SandboxScenario's GameHost field");
         s_hostCamera = AccessTools.Field(host, "Camera")!;
         if (s_hostCamera is null || s_hostCamera.FieldType != typeof(WorldCamera)) missing.Add("field GameHost.Camera (WorldCamera)");
-        s_drawnPosition = Need(AccessTools.Method(host, "DrawnPosition", [typeof(CharacterSnapshot)]), "GameHost.DrawnPosition(CharacterSnapshot)", missing);
-        s_tracked = Need(AccessTools.Method(host, "Tracked", [typeof(CharacterSnapshot)]), "GameHost.Tracked(CharacterSnapshot)", missing);
+        // GameHost's own up to Meitou 0.26.3-nightly.20261205; the nightly .2 moved both to the CharacterFeed in host.Characters (found by shape)
+        s_drawnPosition = Need(PzaHostShape.Find(host, "DrawnPosition", [typeof(CharacterSnapshot)], out s_drawnVia, typeof(Vector3)), "GameHost.DrawnPosition(CharacterSnapshot) (or the character feed's)", missing);
+        s_tracked = Need(PzaHostShape.Find(host, "Tracked", [typeof(CharacterSnapshot)], out s_trackedVia, typeof(CharacterSnapshot)), "GameHost.Tracked(CharacterSnapshot) (or the character feed's)", missing);
         s_stealthView = AccessTools.Property(PlayerInterface, "StealthView")!;
         s_drawnHead = s_stealthView is null ? null! : AccessTools.Property(s_stealthView.PropertyType, "DrawnHead")!;
         if (s_drawnHead is null || s_drawnHead.PropertyType != typeof(Func<CharacterId, Vector3?>)) missing.Add("property StealthView.DrawnHead");
@@ -438,9 +443,9 @@ public static class Access
 
     public static WorldCamera HostCamera(object host) => (WorldCamera)s_hostCamera.GetValue(host)!;
 
-    public static CharacterSnapshot Tracked(object host, CharacterSnapshot c) => (CharacterSnapshot)s_tracked.Invoke(host, [c])!;
+    public static CharacterSnapshot Tracked(object host, CharacterSnapshot c) => (CharacterSnapshot)s_tracked.Invoke(PzaHostShape.Owner(host, s_trackedVia), [c])!;
 
-    public static Vector3 DrawnPosition(object host, CharacterSnapshot c) => (Vector3)s_drawnPosition.Invoke(host, [c])!;
+    public static Vector3 DrawnPosition(object host, CharacterSnapshot c) => (Vector3)s_drawnPosition.Invoke(PzaHostShape.Owner(host, s_drawnVia), [c])!;
 
     static MethodInfo? s_eyeGroundAt;
     static bool s_eyeGroundLooked;
@@ -459,6 +464,32 @@ public static class Access
             catch { }
         }
         return rig.GroundAt(x, z);
+    }
+
+    static PropertyInfo? s_features;
+    static bool s_featuresLooked;
+
+    /// <summary>
+    /// The ground the over-the-shoulder eye keeps above at (x, z): the terrain and building floors (CameraRig.GroundAt), raised by a map feature
+    /// only when its top is at most <see cref="Views.FeatureLift"/> above <paramref name="refY"/> (Views.CameraGround). 0.11.5 (Discord
+    /// 2026-12-05: "when you walk under gates with 3rd person on your camera often teleports to the top of the gate"): EyeGroundAt took features
+    /// up to 10 m above the look point (KenshiCamera.FeatureRayLift), so a gate's top over the walker counted as ground and lifted the eye onto it.
+    /// </summary>
+    public static float ShoulderGroundAt(global::Meitou.Game.Host.Cameras.CameraRig rig, float x, float z, float refY)
+    {
+        float ground = rig.GroundAt(x, z);
+        if (!s_featuresLooked)
+        {
+            s_featuresLooked = true;
+            s_features = rig.GetType().GetProperty("Features", BindingFlags.Public | BindingFlags.Instance);
+        }
+        float? feature = null;
+        try
+        {
+            if (s_features?.GetValue(rig) is Func<float, float, float, float?> f) feature = f(x, z, refY + Views.FeatureLift);
+        }
+        catch { }
+        return Views.CameraGround(ground, feature, refY);
     }
 
     /// <summary>The drawn head bone; null when the character is not drawn this frame.</summary>

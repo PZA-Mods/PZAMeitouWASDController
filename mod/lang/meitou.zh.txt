@@ -1,0 +1,17 @@
+# PZA's WASD & Controller Support for Meitou - 简体中文 (zh). MACHINE-DRAFTED (machine-drafted by Claude for PZA, 2026-11-18):
+# not yet checked by a native speaker. Corrections are welcome and will be credited.
+# Only the ledge, jump and field-of-view texts so far; every other text shows in English. Format: key = text (UTF-8).
+
+setting.ledges.label = 边缘
+setting.ledges.hint = 在落差边缘：“停下”让角色停在边缘前 75 厘米（和以前一样）。“掉落”让角色走到边缘，继续推就会翻下去；超过 3 米的坠落会伤到双腿，越高伤得越重（高处坠落会摔断腿）。只有你操控的角色会掉落。
+win.ledges = 在边缘
+win.ledges_stop = 停下
+win.ledges_fall = 掉落
+win.ledges_off = 不可用
+help.6 = 边缘（主页签，也在 设置 > 模组）：停下让角色停在落差前 75 厘米。掉落让角色一直走到边缘；继续推，角色就会像瘫软的身体一样翻下去，被奔跑的惯性带走。只有 1.5 米以上的落差才会翻下去，无论是边缘还是悬崖顶；台阶、楼梯和路沿永远不会。边缘有墙、矮墙或栏杆时不会掉下去：角色只是站着。3 米以内的坠落没有影响；超过后每条腿受到钝器伤害，超过 3 米的部分每米 25（7 米起每条腿 100，9 米起最多 150）：高处坠落会摔断腿，角色会一直爬行直到治好。坠落永远不会切断腿，也不会致死。只有你操控的角色会掉落，其他人不会；一次只有一次坠落，两次之间相隔 3 秒，每次坠落在 6 秒内结束，然后角色以游戏自己的方式站起来。翻滚期间游戏把角色视为倒地（敌人可能放过他，拔出的武器会收起）。默认关闭。如果 Meitou 更新改变了它依赖的部分，掉落会显示不可用，步伐会像以前一样停在边缘前。
+setting.jump.label = 跳跃
+setting.jump.hint = 开：Shift+U（或准星下没有目标时按手柄下方按钮）跳跃；按住方向时在平地或缓坡上向前跳。关：完全不跳，下方按钮只执行安全操作，与以前相同。
+setting.fov.label = 越肩视角视野
+setting.fov.hint = 越肩视角的视野宽度，单位为度（游戏相机自 Meitou 0.27 起为 45，之前为 50）。照相模式和 PZA's Camera 保留各自的镜头。
+setting.firstfov.label = 第一人称视野
+setting.firstfov.hint = 第一人称视角的视野宽度，单位为度（游戏相机自 Meitou 0.27 起为 45，之前为 50；约 90 视野开阔，便于瞄准）。照相模式和 PZA's Camera 保留各自的镜头。

@@ -9,6 +9,8 @@
 #                          200000 per target), -FuzzSeed S (default: random, printed; pass it back to repeat a failure), -FuzzSeconds T
 #                          (run each target for T seconds instead), -FuzzOnly <target>. Failures shrink and land in tests\fuzz\corpus.
 #   -MeitouDir <dir>       the unpacked Meitou release (default: MeitouDir in mod\local.props, git-ignored)
+#   -JumpData <dir>        the jump data folder (PZAWASDControl.mod + the two pza_jumps_*.skeleton; default: mod\jumpdata here, JumpData in
+#                          local.props, then the main checkout's mod\jumpdata). In a git checkout staging stops without it; -NoJump leaves it out.
 #
 # It installs nothing (see ..\README.md "Install"). out\ is git-ignored.
 param(
@@ -18,7 +20,9 @@ param(
     [int]$FuzzSeed = -1,
     [double]$FuzzSeconds = 0,
     [string]$FuzzOnly = "",
-    [string]$MeitouDir = ""
+    [string]$MeitouDir = "",
+    [string]$JumpData = "",
+    [switch]$NoJump
 )
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,14 +59,39 @@ try {
 } finally { $w.Close() }
 
 # The jump (0.11.0): mod\jumpdata (git-ignored: the two .skeleton files carry Kenshi's bone chunks) holds the jump records
-# (PZA's kmod tool, `kmod jump`) and the Motion Lab's files; with them the staged data mod carries the jump. Without them the jump stays off.
-$jump = Join-Path $here "jumpdata"
-if (Test-Path (Join-Path $jump "PZAWASDControl.mod")) {
-    Copy-Item (Join-Path $jump "PZAWASDControl.mod") $stage -Force
+# (PZA's kmod tool, `kmod jump`) and the Motion Lab's files; with them the staged data mod carries the jump.
+# 2026-12-06 (a test build shipped a 217-byte empty .mod: its worktree had no jumpdata, so every jump was refused no_technique): the folder is looked for here, then in -JumpData / JumpData in local.props, then in the main checkout of this repo (git's
+# common dir), so every worktree finds it; its .mod must name every jump clip, and staging without it stops unless -NoJump.
+$jumpRecords = "pza_jump_up", "pza_jump_forward", "pza_jump_down", "pza_land_soft", "pza_land_hard", "pza_jump_walk", "pza_jump_run"
+if ($JumpData -eq "" -and (Test-Path $localProps)) { $JumpData = ([xml](Get-Content $localProps -Raw)).Project.PropertyGroup.JumpData }
+$candidates = @((Join-Path $here "jumpdata"))
+if ($JumpData) { $candidates += $JumpData }
+# not a git checkout (a source zip, the mutation runner's copy): git's complaint must not stop the build (PowerShell 5.1 turns native stderr
+# into an error under Stop)
+$common = $null
+try { $ErrorActionPreference = "Continue"; $common = & git -C $here rev-parse --path-format=absolute --git-common-dir 2>$null } catch { $common = $null } finally { $ErrorActionPreference = "Stop" }
+if ($LASTEXITCODE -ne 0) { $common = $null }
+if ($common) { $candidates += (Join-Path (Split-Path -Parent $common) "mod\jumpdata") }
+$jump = $candidates | Where-Object { $_ -and (Test-Path (Join-Path $_ "PZAWASDControl.mod")) } | Select-Object -First 1
+if ($jump -and -not $NoJump) {
+    $jumpMod = Join-Path $jump "PZAWASDControl.mod"
+    $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($jumpMod))
+    $missing = @($jumpRecords | Where-Object { -not $text.Contains($_) })
+    if ($missing.Count -gt 0) { throw "jumpdata: $jumpMod lacks $($missing -join ', ') (rebuild it with ``kmod jump``, or pass -JumpData <folder>)" }
+    Copy-Item $jumpMod $stage -Force
     foreach ($s in "pza_jumps_male.skeleton", "pza_jumps_female.skeleton") {
-        if (Test-Path (Join-Path $jump $s)) { Copy-Item (Join-Path $jump $s) $stage -Force } else { Write-Warning "jumpdata: $s missing" }
+        if (Test-Path (Join-Path $jump $s)) { Copy-Item (Join-Path $jump $s) $stage -Force } else { throw "jumpdata: $s missing in $jump" }
     }
+    Write-Host "jumpdata: $jump ($((Get-Item $jumpMod).Length) bytes, $($jumpRecords.Count) records)"
 }
+elseif (-not $NoJump -and -not $common) {
+    # a source zip (no git): builds as before, without the jump
+    Write-Warning "jumpdata: no PZAWASDControl.mod found; the jump stays off"
+}
+elseif (-not $NoJump) {
+    throw "jumpdata: no PZAWASDControl.mod in $($candidates -join ' or '); the staged build would have no jump. Pass -JumpData <folder>, or -NoJump to stage without it."
+}
+else { Write-Warning "jumpdata: left out (-NoJump): the jump stays off" }
 
 Write-Host "staged $stage :"
 Get-ChildItem $stage | ForEach-Object { Write-Host ("  {0,-22} {1,8} bytes" -f $_.Name, $_.Length) }
@@ -72,7 +101,7 @@ if ($Check -or $Fuzz) {
     New-Item -ItemType Directory -Force $rt | Out-Null
     # The runtime and Meitou assemblies the checker needs, copied from the release (nothing in the release is changed).
     $patterns = "System*.dll", "Microsoft.*.dll", "mscorlib.dll", "netstandard.dll", "WindowsBase.dll", "coreclr.dll", "clrjit.dll",
-                "clrgc.dll", "hostfxr.dll", "hostpolicy.dll", "Meitou*.dll", "0Harmony.dll", "Bepu*.dll", "DotRecast*.dll", "Silk.NET*.dll", "MeitouClient.deps.json"
+                "clrgc.dll", "hostfxr.dll", "hostpolicy.dll", "Meitou*.dll", "0Harmony.dll", "Bepu*.dll", "DotRecast*.dll", "Silk.NET*.dll", "CoreMathSharp*.dll", "MeitouClient.deps.json"
     foreach ($p in $patterns) { Copy-Item (Join-Path $MeitouDir $p) $rt -Force }
     $stagedDll = Join-Path $stage "PZAWASDControl.dll"
     & dotnet build (Join-Path $here "tools\check\check.csproj") -c Release -nologo "-p:MeitouDir=$MeitouDir" "-p:DcModDll=$stagedDll" -o (Join-Path $here "out\checkbin")

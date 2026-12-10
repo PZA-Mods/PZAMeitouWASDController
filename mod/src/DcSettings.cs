@@ -68,6 +68,7 @@ public sealed class DcSettings
     public const double MinLook = 0.1, MaxLook = 2, LookStep = 0.05;
     public const double MinFov = ViewLens.MinDeg, MaxFov = ViewLens.MaxDeg, FovStep = 1;
     public const double MinShoulderHeight = 10, MaxShoulderHeight = 28, ShoulderHeightStep = 1;
+    public const double MinShoulderDistance = 12, MaxShoulderDistance = 60, ShoulderDistanceStep = 1;
 
     /// <summary>How fast the mouse and the right stick turn the views, a factor (1 = the old Normal; the old Slow was 0.6, Fast 1.6). 0.10.1:
     /// a slider (Discord 2026-11-18: "even on slow its too fast"), so it goes down to 0.1.</summary>
@@ -83,6 +84,10 @@ public sealed class DcSettings
     /// <summary>Vertical height of the over-the-shoulder camera above the character's feet, world units (default 15 = ~1.5 m).</summary>
     [Setting(Strings.En.ShoulderHeightLabel, Hint = Strings.En.ShoulderHeightHint, Min = MinShoulderHeight, Max = MaxShoulderHeight, Step = ShoulderHeightStep, SubGroup = Strings.En.ViewsGroup)]
     public double ShoulderHeight { get; set; } = Views.ShoulderHeight;
+    /// <summary>How far behind the character the over-the-shoulder camera sits, world units (default 20 = 2 m). 0.11.5, Discord 2026-12-06: "a
+    /// camera distance zoom option for over the shoulder ... By default it's just a bit close".</summary>
+    [Setting(Strings.En.ShoulderDistanceLabel, Hint = Strings.En.ShoulderDistanceHint, Min = MinShoulderDistance, Max = MaxShoulderDistance, Step = ShoulderDistanceStep, SubGroup = Strings.En.ViewsGroup)]
+    public double ShoulderDistance { get; set; } = Views.ShoulderDistance;
     /// <summary>Mouse / stick forward looks down (flight style).</summary>
     [Setting(Strings.En.InvertLabel, Hint = Strings.En.InvertHint, SubGroup = Strings.En.ViewsGroup)]
     public bool InvertLook { get; set; }

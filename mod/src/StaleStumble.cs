@@ -97,11 +97,12 @@ public static class JumpOverPatch
     public static string Apply(Harmony h)
     {
         var m = AccessTools.Method(typeof(global::Meitou.Simulation.Movement.AnimationSystem), "TechniqueOf");
-        if (m is null || m.ReturnType != typeof((int, float)) || m.GetParameters().Length != 4) return Strings.Get("log.jumpover_missing");
+        // the prefix names (world, id, cold, tickSeconds): 0.22+ (Meitou 0.20.1 took (id, tick, cold, tickSeconds) and Harmony refused it)
+        if (m is null || !Fits(m.GetParameters()) || PrefixFor(m.ReturnType) is not { } prefix) return Strings.Get("log.jumpover_missing");
 
         try
         {
-            h.Patch(m, prefix: new HarmonyMethod(AccessTools.Method(typeof(JumpOverPatch), nameof(Prefix))));
+            h.Patch(m, prefix: new HarmonyMethod(AccessTools.Method(typeof(JumpOverPatch), prefix)));
             Installed = true;
             return Strings.Get("log.jumpover_on");
         }
@@ -111,23 +112,52 @@ public static class JumpOverPatch
         }
     }
 
+    /// <summary>TechniqueOf's parameters as the prefixes read them: (World world, CharacterId id, CharacterCold cold, float tickSeconds).</summary>
+    public static bool Fits(ParameterInfo[] ps) =>
+        ps.Length == 4 && ps[0].ParameterType == typeof(World) && ps[0].Name == "world" && ps[1].ParameterType == typeof(CharacterId) && ps[1].Name == "id"
+        && ps[2].ParameterType == typeof(CharacterCold) && ps[2].Name == "cold" && ps[3].ParameterType == typeof(float) && ps[3].Name == "tickSeconds";
+
+    /// <summary>The prefix for TechniqueOf's shape: (clip, progress) up to the 0.26 line, (clip, progress, play rate) from Meitou 0.27.0
+    /// (combat animation cancelling); null for any other shape (the patch stays off and says so).</summary>
+    public static string? PrefixFor(Type result) =>
+        result == typeof((int, float)) ? nameof(Prefix) : result == typeof((int, float, float)) ? nameof(PrefixRate) : null;
+
+    /// <summary>The play rate the jump answers with on 0.27.0's shape: a mod's move plays at its own speed (Meitou answers 1 for ModMove too).</summary>
+    public const float JumpRate = 1f;
+
     static bool Prefix(global::Meitou.Simulation.Movement.AnimationSystem __instance, World world, CharacterId id,
         CharacterCold cold, float tickSeconds, ref (int, float) __result)
     {
+        if (JumpClip(__instance, world, id, cold, tickSeconds) is not { } jump) return true;
+        __result = jump;
+        return false;
+    }
+
+    static bool PrefixRate(global::Meitou.Simulation.Movement.AnimationSystem __instance, World world, CharacterId id,
+        CharacterCold cold, float tickSeconds, ref (int, float, float) __result)
+    {
+        if (JumpClip(__instance, world, id, cold, tickSeconds) is not { } jump) return true;
+        __result = (jump.Clip, jump.Progress, JumpRate);
+        return false;
+    }
+
+    /// <summary>The jump's clip and progress when it wins over what Meitou would show this tick, else null (Meitou's own answer runs).</summary>
+    static (int Clip, float Progress)? JumpClip(global::Meitou.Simulation.Movement.AnimationSystem anim, World world, CharacterId id,
+        CharacterCold cold, float tickSeconds)
+    {
         long tick = world.Tick;
-        if (JumpSystem.Answer(world, id, tick) is not { } jump || JumpSystem.CombatOf(world) is not { } combat) return true;
+        if (JumpSystem.Answer(world, id, tick) is not { } jump || JumpSystem.CombatOf(world) is not { } combat) return null;
 
         var s = combat.StateOf(id);
         bool own = combat.Playing(id, tick) is not null;
         bool ranged = combat.RangedPoseOf(id, tick, tickSeconds) is not null;
         bool live = s.StumbleClip >= 0 && tick < s.StunUntil;
         bool up = global::Meitou.Simulation.Bodies.CharacterFacts.GettingUp(cold, tick);
-        if (!JumpWins(own, ranged, cold.InCombat, !cold.CarriedBy.IsNone, up, s.Down, live)) return true;
+        if (!JumpWins(own, ranged, cold.InCombat, !cold.CarriedBy.IsNone, up, s.Down, live)) return null;
 
-        int clip = __instance.Library.IndexOfTechnique(jump.Technique.StringId);
-        if (clip < 0) return true;
-        __result = (clip, jump.Progress);
+        int clip = anim.Library.IndexOfTechnique(jump.Technique.StringId);
+        if (clip < 0) return null;
         Interlocked.Increment(ref Fired);
-        return false;
+        return (clip, jump.Progress);
     }
 }
