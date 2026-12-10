@@ -110,7 +110,7 @@ CONTROL (on / off, camera view, look speed, invert, shoulder side, time under a 
 on **Settings > Mods** under the mod's row.
 
 ## Requires
-**Meitou 0.20.1 or newer** (checked on 0.20.1, 0.21.0 and 0.22.1). On a newer Meitou that lacks something it needs, it stays off and its
+**Meitou 0.20.1 or newer** (0.12.1 checked on 0.20.1, 0.27.0 and the 0.27.1 nightlies). **Linux:** 0.12.1 loads against Meitou 0.27.0's Linux build (every game member it uses is there; the build carries the controller library), but nobody has played it on Linux yet: reports welcome. On a newer Meitou that lacks something it needs, it stays off and its
 log line says what is missing.
 
 ## Install
