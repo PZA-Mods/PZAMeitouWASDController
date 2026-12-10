@@ -36,6 +36,18 @@ public static class TestHook
         return j;
     }
 
+    static bool s_flightToggle, s_flightBail;
+    /// <summary>Forced 3D world steering vector for headless flight tests (null: normal input).</summary>
+    public static Vector3? FlightSteer { get; private set; }
+    /// <summary>Forced boost flag while <see cref="FlightSteer"/> is set.</summary>
+    public static bool FlightBoost { get; private set; }
+    public static bool TakeFlightToggle() { bool t = s_flightToggle; s_flightToggle = false; return t; }
+    public static bool TakeFlightBail() { bool b = s_flightBail; s_flightBail = false; return b; }
+    /// <summary>Headless: a glider let-go queued ("glidego"), and a forced dive ("glidedive on|off|auto").</summary>
+    public static bool TakeGlideRelease() { bool b = s_glideRelease; s_glideRelease = false; return b; }
+    public static bool? GlideDive { get; private set; }
+    static bool s_glideRelease;
+
     /// <summary>The hook is live (the variable named a folder).</summary>
     public static bool Live => s_dir is not null;
 
@@ -63,6 +75,31 @@ public static class TestHook
     }
 
     /// <summary>"pad on|off", "pad tap B [reads]", "pad hold B", "pad release [B]", "pad stick left|right x y", "pad trigger l|r v", "pad state".</summary>
+    static readonly string[] s_feet = ["Bip01 L Foot", "Bip01 R Foot", "Bip01 L Toe0", "Bip01 R Toe0"];
+
+    /// <summary>pose: the lead's DRAWN pelvis and lowest foot / toe bone heights over its Position.Y, from the pose Meitou draws this frame
+    /// (CharacterRenderer.BonePosition, as GameHost's own StealthView.DrawnHead reads the head). The sim's Y never leaves the ground (F164).</summary>
+    static string PoseLine(WorldSession session, CharacterSnapshot? lead)
+    {
+        if (lead is null) return "no lead";
+        if (Access.LastHost is not { } host) return "pose: no GameHost yet";
+        var ht = host.GetType();
+        var gpu = HarmonyLib.AccessTools.Field(ht, "Gpu")?.GetValue(host);
+        var chars = gpu is null ? null : HarmonyLib.AccessTools.Field(gpu.GetType(), "Characters")?.GetValue(gpu);
+        var drawKey = HarmonyLib.AccessTools.Method(ht, "DrawKey", [typeof(CharacterId)]);
+        var bonePos = chars is null ? null : HarmonyLib.AccessTools.Method(chars.GetType(), "BonePosition", [typeof(long), typeof(string)]);
+        if (chars is null || drawKey is null || bonePos is null) return $"pose: no read-out (gpu {gpu is not null}, characters {chars is not null}, DrawKey {drawKey is not null}, BonePosition {bonePos is not null})";
+        long key = (long)drawKey.Invoke(host, [lead.Id])!;
+        Vector3? Bone(string name) => (Vector3?)bonePos.Invoke(chars, [key, name]);
+        float y = lead.Position.Y;
+        string H(Vector3? v) => v is { } b ? (b.Y - y).ToString("0.00", CultureInfo.InvariantCulture) : "-";
+        var pelvis = Bone("Bip01 Pelvis");
+        Vector3? low = null; string lowName = "-";
+        foreach (var f in s_feet)
+            if (Bone(f) is { } b && (low is null || b.Y < low.Value.Y)) { low = b; lowName = f; }
+        return $"pose tick {session.World.Tick} y {y.ToString("0.00", CultureInfo.InvariantCulture)} pelvis {H(pelvis)} lowfoot {H(low)} ({lowName}) head {H(Bone("Bip01 Head"))}";
+    }
+
     static string FakePadCommand(string[] a)
     {
         string what = a.Length > 1 ? a[1] : "state";
@@ -93,7 +130,7 @@ public static class TestHook
         try
         {
             Commands(session, lead);
-            if (s_trace && session.World.Tick % 3 == 0 && lead is not null) Out($"trace {session.World.Tick} {V(lead.Position)} tumbling {TumbleSystem.Tumbling?.Slot.ToString(CultureInfo.InvariantCulture) ?? "-"} fired {LedgePatch.Fired} down {lead.Down}");
+            if (s_trace && session.World.Tick % 3 == 0 && lead is not null) Out($"trace {session.World.Tick} {V(lead.Position)} tumbling {TumbleSystem.Tumbling?.Slot.ToString(CultureInfo.InvariantCulture) ?? "-"} fired {LedgePatch.Fired} down {lead.Down} glide {(GlideSystem.Now(session.World) is GlideState gs ? V(gs.At) + " v " + V(gs.Velocity) : "-")}");
         }
         catch (Exception e)
         {
@@ -115,12 +152,30 @@ public static class TestHook
         }
     }
 
+    /// <summary>The Gun view's test inputs (headless joint run with PZA's Air Combat, 2026-12-04): an aim held until changed or "gun aim off"
+    /// (gun angles: yaw F169, pitch above the horizon), fire held for N control ticks, one leave.</summary>
+    public static (float Yaw, float Pitch)? GunAim;
+    static int s_gunFireTicks;
+    static bool s_gunLeave;
+    public static bool TakeGunFire() { if (s_gunFireTicks <= 0) return false; s_gunFireTicks--; return true; }
+    public static bool TakeGunLeave() { bool b = s_gunLeave; s_gunLeave = false; return b; }
+
     static string Run(WorldSession session, CharacterSnapshot? lead, string[] a)
     {
         float F(int i) => float.Parse(a[i], CultureInfo.InvariantCulture);
         switch (a[0])
         {
             case "pad": return FakePadCommand(a);
+            case "gun":   // gun | gun aim <yawRad> <pitchRad> | gun aim off | gun fire <ticks> | gun leave: PZA's Air Combat's Gun view without keys
+            {
+                string what = a.Length > 1 ? a[1] : "info";
+                if (what == "aim" && a.Length > 2 && a[2] == "off") GunAim = null;
+                else if (what == "aim" && a.Length > 3) GunAim = (F(2), F(3));
+                else if (what == "fire") s_gunFireTicks = a.Length > 2 ? Math.Clamp(int.Parse(a[2], CultureInfo.InvariantCulture), 0, 3000) : 1;
+                else if (what == "leave") s_gunLeave = true;
+                else if (what != "info") return "usage: gun | gun aim <yawRad> <pitchRad> | gun aim off | gun fire <ticks> | gun leave";
+                return $"gun: linked {AirCombatLink.Available} missing [{AirCombatLink.Missing}] mount {AirCombatLink.Mount} view {Views.Current} aim {(GunAim is { } ga ? $"{ga.Yaw:0.000} {ga.Pitch:0.000}" : "player")} fire {s_gunFireTicks} chance {AirCombatLink.HitChance:0.00} reload {AirCombatLink.Reload:0.00} pivot {V(AirCombatLink.Pivot)} | {Counters.Prefixed("gun.")} {Counters.Prefixed("view.gun")} {Counters.Prefixed("view.skip")} {Counters.Prefixed("look.crosshair_gun")} controlled {Driver.ControlledId?.ToString() ?? "none"}";
+            }
             case "weapon":   // weapon [auto|hip|fists]: the Orders dial's Weapons pick for the lead, then what its Fighter holds
             {
                 if (lead is null) return "no lead";
@@ -165,6 +220,14 @@ public static class TestHook
             case "jump":
                 s_jump = true;
                 return "jump asked";
+            case "playjump":   // playjump <up|forward|down|landsoft|landhard|walk|run>: that clip as it is, past JumpRules.Choose (the jump test)
+            {
+                if (lead is null) return "no lead";
+                if (a.Length < 2 || !Enum.TryParse<JumpClip>(a[1], true, out var clip) || clip == JumpClip.None) return "playjump: up|forward|down|landsoft|landhard|walk|run";
+                session.World.Commands.Enqueue(new JumpCommand(lead.Id, clip) { Tick = session.World.Tick });
+                return $"playjump {JumpRules.Name(clip)} asked at tick {session.World.Tick}; next tick: counters jump. (jump.started.<clip> or jump.refused.<why>)";
+            }
+            case "pose": return PoseLine(session, lead);
             case "jumppush":   // a pushed jump from standing (the leap test): no walk before it
                 s_jump = true;
                 PushOnce = true;
@@ -302,6 +365,54 @@ public static class TestHook
                 if (lead is null) return "no lead";
                 session.World.Commands.Enqueue(new TurnCommand(lead.Id, JumpRules.YawOf(F(1), F(2))) { Tick = session.World.Tick });
                 return "turn asked";
+            case "glide":   // glide: the glider now and its counters
+                return (GlideSystem.Now(session.World) is { } g ? $"gliding at {V(g.At)} v {V(g.Velocity)} {g.Age:0.0} s" : "not gliding") + " | " + Counters.Prefixed("glide.");
+            case "glidevel":   // glidevel on|off: write the glide speed into the table, or zero (the pinned test)
+                GlideSystem.WriteVelocity = !(a.Length > 1 && a[1] == "off"); return "glide velocity written " + GlideSystem.WriteVelocity;
+            case "pin":   // pin: the largest pinned differences since the last read
+            {
+                var r = $"pinned dy {GlideSystem.s_pinY:0.0} dxz {GlideSystem.s_pinXZ:0.0}";
+                GlideSystem.s_pinY = GlideSystem.s_pinXZ = 0;
+                return r;
+            }
+            case "glider":   // glider on|off: the setting
+                Driver.Settings.Glider = a.Length > 1 && a[1] == "off" ? "Off" : "On"; return "glider " + Driver.Settings.Glider;
+            case "runview":   // runview clear | asis: the first-person run lift setting (a before / after in one run); the measured speed either way
+                if (a.Length > 1) Driver.Settings.FirstRunView = a[1] == "asis" ? "As is" : "Clear";
+                return $"run view {Driver.Settings.FirstRunView} | speed {Driver.MeasuredSpeed / 10:0.0} m/s | {Counters.Prefixed("view.run_lift")}";
+            case "roofs":   // roofs on | off: every floor drawn in the close views (a before / after picture in one run); the counters either way
+                if (a.Length > 1 && a[1] is "copy" or "allfloors") RoofsIndoors.Mode = a[1] == "copy" ? "Copy" : "AllFloors";
+                else if (a.Length > 1) RoofsIndoors.TestOff = a[1] == "off";
+                return $"roofs indoors {(RoofsIndoors.TestOff ? "OFF" : "on")} mode {RoofsIndoors.Mode} | {Counters.Prefixed("roofs.")}";
+            case "fphead":   // fphead on | off: the first-person head hiding (a before / after picture in one run); the counters either way
+                if (a.Length > 1) FirstPersonHead.TestOff = a[1] == "off";
+                return $"first person head hiding {(FirstPersonHead.TestOff ? "OFF" : "on")} | {Counters.Prefixed("fp.")}";
+            case "water":   // the lead's water state as Meitou's movement found it (0 dry, 1 shallows, 2 waist, 3 deep: Speed.WaterState)
+            {
+                if (lead is null) return "no lead";
+                var wt = session.World.Characters;
+                var wc = wt.TryResolveNext(lead.Id, out int ws) ? wt.Cold(ws) : null;
+                return wc is null ? "no cold" : $"water {wc.WaterState} at {V(lead.Position)} swims {wc.Race?.Swims} jumping {JumpSystem.PlayingClip(session.World, lead.Id, session.World.Tick)?.ToString() ?? "-"}";
+            }
+            case "flight":   // flight: current controlled-flight state and counters
+                return (FlightSystem.Now(session.World) is { } fs ? $"flying {fs.Mode} at {V(fs.At)} v {V(fs.Velocity)} yaw {fs.Yaw:0.00} pitch {fs.Pitch:0.00} roll {fs.Roll:0.00} {fs.Age:0.0} s" : "not flying")
+                    + $" | visual {FlightVisual.Installed} fired {FlightVisual.Fired} dust {FlightVisual.DustFired} wind {FlightVisual.WindFired} fov +{FlightVisual.FovKickDeg:0.0} | pin dy {FlightSystem.s_pinY:0.0} dxz {FlightSystem.s_pinXZ:0.0} | " + Counters.Prefixed("flight.");
+            case "flighttoggle":
+                s_flightToggle = true; return "flight toggle queued";
+            case "flightbail":
+                s_flightBail = true; return "flight bail queued";
+            case "glidego":
+                s_glideRelease = true; return "glide let-go queued";
+            case "glidedive":
+                GlideDive = a.Length > 1 && a[1] == "on" ? true : a.Length > 1 && a[1] == "off" ? false : null;
+                return $"glide dive {(GlideDive?.ToString() ?? "auto")}";
+            case "flightsteer":   // flightsteer x y z [boost] | flightsteer off
+                if (a.Length > 1 && a[1] == "off") { FlightSteer = null; FlightBoost = false; return "flight steer off"; }
+                FlightSteer = new Vector3(F(1), F(2), F(3));
+                FlightBoost = a.Length > 4 && a[4] == "boost";
+                return $"flight steer {V(FlightSteer.Value)} boost {FlightBoost}";
+            case "flighton":
+                Driver.Settings.Flight = a.Length > 1 && a[1] == "off" ? "Off" : "On"; return "flight " + Driver.Settings.Flight;
             case "where":
                 return lead is null ? "no lead" : $"lead {lead.Id.Slot}.{lead.Id.Generation} at {V(lead.Position)} down {lead.Down} counters {Counters.Get("ledge.tumble_started")}";
             default: return "unknown";

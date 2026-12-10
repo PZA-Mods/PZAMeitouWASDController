@@ -60,9 +60,10 @@ try {
 
 # The jump (0.11.0): mod\jumpdata (git-ignored: the two .skeleton files carry Kenshi's bone chunks) holds the jump records
 # (PZA's kmod tool, `kmod jump`) and the Motion Lab's files; with them the staged data mod carries the jump.
-# 2026-12-06 (a test build shipped a 217-byte empty .mod: its worktree had no jumpdata, so every jump was refused no_technique): the folder is looked for here, then in -JumpData / JumpData in local.props, then in the main checkout of this repo (git's
-# common dir), so every worktree finds it; its .mod must name every jump clip, and staging without it stops unless -NoJump.
-$jumpRecords = "pza_jump_up", "pza_jump_forward", "pza_jump_down", "pza_land_soft", "pza_land_hard", "pza_jump_walk", "pza_jump_run"
+# 2026-12-06 (the installed host-split build shipped a 217-byte empty .mod: its worktree had no jumpdata, so every jump was refused
+# no_technique): the folder is looked for here, then in -JumpData / JumpData in local.props, then in the main checkout of this repo (git's
+# common dir), so every worktree finds it; its .mod must name every clip and the flight pose, and staging without it stops unless -NoJump.
+$jumpRecords = "pza_jump_up", "pza_jump_forward", "pza_jump_down", "pza_land_soft", "pza_land_hard", "pza_jump_walk", "pza_jump_run", "pza_fly_armsback"
 if ($JumpData -eq "" -and (Test-Path $localProps)) { $JumpData = ([xml](Get-Content $localProps -Raw)).Project.PropertyGroup.JumpData }
 $candidates = @((Join-Path $here "jumpdata"))
 if ($JumpData) { $candidates += $JumpData }
@@ -86,12 +87,17 @@ if ($jump -and -not $NoJump) {
 }
 elseif (-not $NoJump -and -not $common) {
     # a source zip (no git): builds as before, without the jump
-    Write-Warning "jumpdata: no PZAWASDControl.mod found; the jump stays off"
+    Write-Warning "jumpdata: no PZAWASDControl.mod found; the jump and the Arms back flight pose stay off"
 }
 elseif (-not $NoJump) {
     throw "jumpdata: no PZAWASDControl.mod in $($candidates -join ' or '); the staged build would have no jump. Pass -JumpData <folder>, or -NoJump to stage without it."
 }
-else { Write-Warning "jumpdata: left out (-NoJump): the jump stays off" }
+else { Write-Warning "jumpdata: left out (-NoJump): the jump and the Arms back flight pose stay off" }
+
+# The glider's canopy (0.12.0): made from code at every build (tools\glider\make_glider_mesh.py, standard library only; *.mesh
+# is git-ignored), drawn by GlideSystem with the game's own cloth texture.
+& python -I (Join-Path $here "tools\glider\make_glider_mesh.py") (Join-Path $stage "pza_glider.mesh")
+if ($LASTEXITCODE -ne 0) { throw "glider mesh failed ($LASTEXITCODE)" }
 
 Write-Host "staged $stage :"
 Get-ChildItem $stage | ForEach-Object { Write-Host ("  {0,-22} {1,8} bytes" -f $_.Name, $_.Length) }

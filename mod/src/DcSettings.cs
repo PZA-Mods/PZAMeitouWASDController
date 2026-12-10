@@ -39,10 +39,47 @@ public sealed class DcSettings
     [Setting(Strings.En.LedgesLabel, Hint = Strings.En.LedgesHint, Options = ["Stop", "Fall"])]
     public string Ledges { get; set; } = "Stop";
 
-    /// <summary>The jump (Shift+U, the pad's A with nothing under the crosshair; JumpSystem): On, or Off (no key, A gives the safe action
+    /// <summary>The jump (the jump key, JumpKey; the pad's A with nothing under the crosshair; JumpSystem): On, or Off (no key, A gives the safe action
     /// only, the clips never play). User 2026-11-20: "both Jump stuff AND the Ledge thing should be toggleable".</summary>
     [Setting(Strings.En.JumpLabel, Hint = Strings.En.JumpHint, Options = ["On", "Off"])]
     public string Jump { get; set; } = "On";
+
+    /// <summary>The jump's key (user 2026-12-10: "Shift+U conflicts with our SupplyLines mod", whose Supply Ledger is Shift+U): Shift+I (the
+    /// one Shift+letter no PZA mod and no Direct Control key uses; the game's inventory toggle is skipped for it, plain I still opens the
+    /// inventory) or Ctrl+Shift+U (the user's own idea). Shift+Space (the user, 2026-12-10: "What if we could do Shift+Spacebar without
+    /// pausing the game?") is the default: WASD drops the game's Pause press while Shift is held and the jump is on (Driver.SwallowPause);
+    /// plain Space still pauses. Anything else reads as the default (Driver.JumpChord).</summary>
+    [Setting(Strings.En.JumpKeyLabel, Hint = Strings.En.JumpKeyHint, Options = ["Shift+Space", "Shift+I", "Ctrl+Shift+U"])]
+    public string JumpKey { get; set; } = "Shift+Space";
+
+    /// <summary>The glider (user 2026-11-22: "LIKE A BREATH OF THE WILD GLIDER"): the jump key in the air or at a drop's
+    /// lip opens it (GlideSystem). On by default in the test build.</summary>
+    [Setting(Strings.En.GliderLabel, Hint = Strings.En.GliderHint, Options = ["On", "Off"])]
+    public string Glider { get; set; } = "On";
+
+    /// <summary>Controlled 3D flight: Shift+T toggles flight from ground or air (FlightSystem).</summary>
+    [Setting(Strings.En.FlightLabel, Hint = Strings.En.FlightHint, Options = ["On", "Off"])]
+    public string Flight { get; set; } = "On";
+
+    /// <summary>Invert flight pitch axis: Off = fly where you look; On = inverted flight-sim pitch.</summary>
+    [Setting(Strings.En.FlightInvertLabel, Hint = Strings.En.FlightInvertHint, Options = ["Off", "On"])]
+    public string FlightInvert { get; set; } = "Off";
+
+    /// <summary>The body's pose while flying (user 2026-11-29: "either the superman pose ... or basically use the naruto run when you are stealth
+    /// crouched and running in-game ... I like the latter more"): Arms back = the game's own sneak run ("ninjarun", rebirth.mod) held mid-stride;
+    /// Jump = the forward jump held at its top (the pose before). Superman (one arm forward) needs a clip of its own: later.</summary>
+    [Setting(Strings.En.FlightPoseLabel, Hint = Strings.En.FlightPoseHint, Options = ["Arms back", "Jump"])]
+    public string FlightPose { get; set; } = "Arms back";
+
+    /// <summary>First person at a full run (2026-11-30, the user's pick "A: raise eye at run"): Clear = the eye rises about 9 cm above the
+    /// swinging hands while running fast and looking ahead (Views.RunLiftShare); As is = the eye stays where it is.</summary>
+    [Setting(Strings.En.RunViewLabel, Hint = Strings.En.RunViewHint, Options = ["Clear", "As is"])]
+    public string FirstRunView { get; set; } = "Clear";
+
+    /// <summary>Roofs indoors (2026-11-29, a player on Discord: "I can't see the sky from inside a building"): Drawn = in the Shoulder and First
+    /// person views every floor and the roof of a building you are in stay drawn (RoofsIndoors); Hidden = Meitou's own interior view.</summary>
+    [Setting(Strings.En.RoofsLabel, Hint = Strings.En.RoofsHint, Options = ["Drawn", "Hidden"])]
+    public string RoofsIndoors { get; set; } = "Drawn";
 
     /// <summary>The prompt strip at the top of the screen while the controller is in use (Prompts).</summary>
     [Setting(Strings.En.PromptsLabel, Hint = Strings.En.PromptsHint)]

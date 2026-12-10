@@ -43,8 +43,11 @@ public static class Pad
     static uint s_previous;
     static string s_name = "";
     static PadGate s_gate = new();
-    /// <summary>Slots dropped this session (noise, never idle, or on Steam's ignore list), until the pad is unplugged.</summary>
+    static bool s_neverIdleLogged;
+    /// <summary>Slots dropped this session (noise, or on Steam's ignore list), until the pad is unplugged.</summary>
     static readonly HashSet<int> s_dropped = [];
+    /// <summary>Slots that timed out waiting for idle while another pad was present (deprioritised, never permanently blacklisted).</summary>
+    static readonly HashSet<int> s_busy = [];
 
     /// <summary>The buttons that went down this reading (edges), as bits of PadButton.</summary>
     public static uint Pressed { get; private set; }
@@ -93,13 +96,36 @@ public static class Pad
         double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
         var used = s_gate.Feed(raw, now);
         if (s_gate.Noisy) Drop("log.pad_noise", "pad.dropped_noise");
-        else if (!s_gate.Armed && Stopwatch.GetElapsedTime(s_slotSince).TotalSeconds > ArmTimeoutSeconds) Drop("log.pad_never_idle", "pad.dropped_never_idle");
+        else if (!s_gate.Armed && s_gate.ActiveSeconds > ArmTimeoutSeconds)
+        {
+            if (!s_neverIdleLogged)
+            {
+                s_neverIdleLogged = true;
+                Log.Line(Strings.Format("log.pad_never_idle", s_name, s_slot) + $" [btn=0x{raw.Buttons:X} L=({raw.Left.X:0.00},{raw.Left.Y:0.00}) R=({raw.Right.X:0.00},{raw.Right.Y:0.00})]");
+                Counters.Add("pad.wait_never_idle");
+            }
+            if (HasOtherCandidate(glfw, s_slot))
+            {
+                s_busy.Add(s_slot);
+                s_slot = -1;
+            }
+        }
         else if (s_gate.JustArmed)
         {
+            s_busy.Remove(s_slot);
+            s_neverIdleLogged = false;
             Log.Line(Strings.Format("log.pad_ready", s_name));
             Counters.Add("pad.armed");
         }
         return used;
+    }
+
+    static bool HasOtherCandidate(Glfw glfw, int current)
+    {
+        for (int jid = 0; jid <= 15; jid++)
+            if (jid != current && !s_dropped.Contains(jid) && !s_busy.Contains(jid) && glfw.JoystickPresent(jid) && glfw.JoystickIsGamepad(jid))
+                return true;
+        return false;
     }
 
     /// <summary>Drops the pad in use (logged once, with why) and searches the others from the next second.</summary>
@@ -108,15 +134,15 @@ public static class Pad
         Log.Line(Strings.Format(line, s_name, s_slot));
         Counters.Add(counter);
         s_dropped.Add(s_slot);
+        s_busy.Remove(s_slot);
         s_slot = -1;
     }
 
     /// <summary>A dropped slot whose pad was unplugged may hold another pad later: it gets a fresh chance.</summary>
     static void ForgetUnplugged(Glfw glfw)
     {
-        if (s_dropped.Count == 0) return;
-
-        s_dropped.RemoveWhere(jid => !glfw.JoystickPresent(jid));
+        if (s_dropped.Count > 0) s_dropped.RemoveWhere(jid => !glfw.JoystickPresent(jid));
+        if (s_busy.Count > 0) s_busy.RemoveWhere(jid => !glfw.JoystickPresent(jid));
     }
 
     static unsafe bool TryState(Glfw glfw, int jid, out PadState state)
@@ -148,23 +174,28 @@ public static class Pad
 
         s_lastSearch = Stopwatch.GetTimestamp();
         var ignored = SteamIgnored(Environment.GetEnvironmentVariable("SDL_GAMECONTROLLER_IGNORE_DEVICES"));
-        for (int jid = 0; jid <= 15; jid++)
+        for (int pass = 0; pass < 2; pass++)
         {
-            if (s_dropped.Contains(jid) || !glfw.JoystickPresent(jid) || !glfw.JoystickIsGamepad(jid)) continue;
-
-            string name = glfw.GetGamepadName(jid) ?? "?";
-            if (UsbIds(glfw.GetJoystickGUID(jid)) is { } ids && ignored.Contains(ids))
+            for (int jid = 0; jid <= 15; jid++)
             {
-                Log.Line(Strings.Format("log.pad_steam_ignored", name, jid));
-                Counters.Add("pad.steam_ignored");
-                s_dropped.Add(jid);
-                continue;
-            }
+                if (s_dropped.Contains(jid) || (pass == 0 && s_busy.Contains(jid)) || !glfw.JoystickPresent(jid) || !glfw.JoystickIsGamepad(jid)) continue;
 
-            (s_slot, s_name, s_gate, s_slotSince) = (jid, name, new PadGate(), Stopwatch.GetTimestamp());
-            Counters.Add("pad.found");
-            Log.Line(Strings.Format("log.pad_found", name, jid));
-            return true;
+                string name = glfw.GetGamepadName(jid) ?? "?";
+                if (UsbIds(glfw.GetJoystickGUID(jid)) is { } ids && ignored.Contains(ids))
+                {
+                    Log.Line(Strings.Format("log.pad_steam_ignored", name, jid));
+                    Counters.Add("pad.steam_ignored");
+                    s_dropped.Add(jid);
+                    continue;
+                }
+
+                (s_slot, s_name, s_gate, s_slotSince, s_neverIdleLogged) = (jid, name, new PadGate(), Stopwatch.GetTimestamp(), false);
+                Counters.Add("pad.found");
+                Log.Line(Strings.Format("log.pad_found", name, jid));
+                return true;
+            }
+            if (s_busy.Count == 0) break;
+            s_busy.Clear();
         }
 
         Counters.Add("pad.search_none");
@@ -227,17 +258,22 @@ public sealed class PadGate
 
     readonly Queue<double> _edges = new();
     uint _previous;
-    double _idleSince = -1;
+    double _lastFeed = -1;
+    double _idleTime;
 
     public bool Armed { get; private set; }
     public bool Noisy { get; private set; }
     /// <summary>Armed by the last Feed.</summary>
     public bool JustArmed { get; private set; }
+    /// <summary>Elapsed active tick seconds while waiting to arm (each Feed clamped to 0.1 s so a world-load hitch never triggers timeout).</summary>
+    public double ActiveSeconds { get; private set; }
 
     /// <summary>One reading at <paramref name="now"/> seconds; returns it when the pad is trusted, else None.</summary>
     public PadState Feed(PadState s, double now)
     {
         JustArmed = false;
+        double dt = _lastFeed < 0 ? 0 : Math.Clamp(now - _lastFeed, 0, 0.1);
+        _lastFeed = now;
         uint edges = s.Buttons & ~_previous;
         _previous = s.Buttons;
         if (Noisy) return PadState.None;
@@ -252,10 +288,14 @@ public sealed class PadGate
 
         if (Armed) return s;
 
+        ActiveSeconds += dt;
         bool idle = s.Buttons == 0 && s.Left == Vector2.Zero && s.Right == Vector2.Zero;
-        if (!idle) _idleSince = -1;
-        else if (_idleSince < 0) _idleSince = now;
-        else if (now - _idleSince >= IdleToArm) (Armed, JustArmed) = (true, true);
+        if (!idle) _idleTime = 0;
+        else
+        {
+            _idleTime += dt;
+            if (_idleTime >= IdleToArm) (Armed, JustArmed) = (true, true);
+        }
         return PadState.None;
     }
 }

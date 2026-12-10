@@ -52,15 +52,29 @@ public static class Strings
         public const string FollowLabel = "Camera follows";
         public const string FollowHint = "The camera stays on the character you steer while WASD & Controller is on.";
         public const string PromptsLabel = "Controller prompts";
-        public const string PromptsHint = "A line at the top of the screen with what the controller's buttons do right now. Shows while you use the controller.";
+        public const string PromptsHint = "A line at the top of the screen with what the controller's buttons do right now. Shows while you use the controller; while you glide or fly it shows with the keyboard too, naming the keys (the dive, letting go, boost, landing).";
         public const string LedgesLabel = "Ledges";
         public const string JumpLabel = "Jump";
-        public const string JumpHint = "On: Shift+U (or the controller's bottom button with nothing under the crosshair) jumps; pushing a direction hops forward over level or gently sloped ground. Off: no jump at all, and the bottom button only does the safe action, as before.";
+        public const string JumpKeyLabel = "Jump key";
+        public const string JumpKeyHint = "The key that jumps (and, in the air, opens or lets go of the glider; in a helicopter, takes off, hovers or lands). Shift+Space (default): plain Space still pauses. Shift+I: plain I still opens the inventory. Ctrl+Shift+U: Shift+U alone stays PZA's Supply Lines' Supply Ledger. The controller's bottom button jumps either way.";
+        public const string GliderLabel = "Glider";
+        public const string GliderHint = "On: press jump again in the air (the jump key or the bottom button), or jump at a drop of 2.5 m or more, and a glider opens: you drift down slowly, steer with W A S D or the stick, and land softly with no fall damage. Hold Shift (or press in the left stick) to dive: it drops about four times as fast and speeds up. Press jump again (or R3) to let go and fall. Off: jumps and ledges work as before.";
+        public const string FlightLabel = "Controlled Flight";
+        public const string FlightHint = "On: press Shift+T or double-tap jump in the air to fly in 3D; steer with W A S D or the stick, RT/LT climb/descend on a pad, Shift or L3 boosts, Shift+T lands or bails out.";
+        public const string RunViewLabel = "First-person run view";
+        public const string RunViewHint = "Clear: in first person at a full run (not a jog), looking ahead, the view rises about 9 cm so the swinging hands stay below it; walking, jogging and looking down are unchanged. As is: the view never moves.";
+        public const string RoofsLabel = "Roofs indoors";
+        public const string RoofsHint = "Drawn: in the over-the-shoulder and first-person views, a building you are in keeps its roof and upper floors, so you see the ceiling, not the sky. Hidden: the game's own view, with the floors above you taken away as in the top-down view.";
+        public const string FlightPoseLabel = "Flight pose";
+        public const string FlightPoseHint = "Arms back: while flying the body holds the game's own sneak run, arms swept back. Jump: it holds the forward jump at its top.";
+        public const string FlightInvertLabel = "Invert Flight Pitch";
+        public const string FlightInvertHint = "Off: fly where you look (up climbs, down dives). On: inverted flight-sim pitch (pulling/looking down climbs, up dives).";
+        public const string JumpHint = "On: the jump key (Jump key setting; or the controller's bottom button with nothing under the crosshair) jumps; pushing a direction hops forward over level or gently sloped ground. Off: no jump at all, and the bottom button only does the safe action, as before.";
         public const string LedgesHint = "At the edge of a drop: Stop keeps your character 75 cm short of it (as before). Fall lets them walk to the edge, and pushing on tumbles them over it; a fall of more than 3 m hurts the legs, more the higher it is (a high fall breaks them). Only the character you steer ever falls.";
         public const string DialTimeLabel = "Time under a dial";
         public const string DialTimeHint = "Controller dials: Slow runs time at a quarter while any dial is open (no other mod needed; with PZA's SlowMo installed it goes through SlowMo so the two stay in step); Pause stops time; Normal leaves it running. Your own pause or speed change always wins.";
         public const string ManualCombatLabel = "Manual combat (ManualCombat mod)";
-        public const string ManualCombatHint = "On: ManualCombat runs while WASD is on, with full controller support in fights (left stick moves, RT attack, LT block, B dodge: left or right with the stick, else back, R3 target, LT+B leave, LT+X swap). Off: turns ManualCombat off cleanly (for vanilla combat or CATS) and remembers it across restarts.";
+        public const string ManualCombatHint = "On: ManualCombat runs while WASD is on, with full controller support in fights (RT attack, LT block, B dodge, R3 target, LT+B leave, LT+X swap). Off: turns ManualCombat off cleanly (for vanilla combat or CATS) and remembers it across restarts.";
     }
 
     static readonly Dictionary<string, string> EnTable = new(StringComparer.Ordinal)
@@ -75,6 +89,20 @@ public static class Strings
         ["setting.follow.hint"] = En.FollowHint,
         ["setting.jump.label"] = En.JumpLabel,
         ["setting.jump.hint"] = En.JumpHint,
+        ["setting.jumpkey.label"] = En.JumpKeyLabel,
+        ["setting.jumpkey.hint"] = En.JumpKeyHint,
+        ["setting.glider.label"] = En.GliderLabel,
+        ["setting.glider.hint"] = En.GliderHint,
+        ["setting.flight.label"] = En.FlightLabel,
+        ["setting.flight.hint"] = En.FlightHint,
+        ["setting.firstrunview.label"] = En.RunViewLabel,
+        ["setting.firstrunview.hint"] = En.RunViewHint,
+        ["setting.roofsindoors.label"] = En.RoofsLabel,
+        ["setting.roofsindoors.hint"] = En.RoofsHint,
+        ["setting.flightpose.label"] = En.FlightPoseLabel,
+        ["setting.flightpose.hint"] = En.FlightPoseHint,
+        ["setting.flightinvert.label"] = En.FlightInvertLabel,
+        ["setting.flightinvert.hint"] = En.FlightInvertHint,
         ["setting.fov.label"] = En.FovLabel,
         ["setting.fov.hint"] = En.FovHint,
         ["setting.firstfov.label"] = En.FirstFovLabel,
@@ -89,10 +117,13 @@ public static class Strings
         ["win.ledges_stop"] = "STOP",
         ["win.ledges_fall"] = "FALL",
         ["win.ledges_off"] = "UNAVAILABLE",
+        ["log.minigames_pad"] = "WASD Control: PZA's Minigames found: its arm-wrestling bout takes the D-pad and A / X / Y while a bout is on (BarGamesApi.Pad).",
         ["log.ledge_patch_on"] = "ledges: RagdollSystem.Wanted postfix on (a steered character can tumble off a ledge with Ledges on Fall)",
         ["log.ledge_patch_missing"] = "ledges: RagdollSystem.Wanted(CharacterCold) not found or changed in this Meitou; Ledges stays on Stop",
         ["log.ledge_patch_failed"] = "ledges: the Wanted patch failed ({0}); Ledges stays on Stop",
         ["log.ledge_start"] = "WASD Control: ledge: character {0} tumbles at height {1:0.0} m, throw {2:0.0} m/s.",
+        ["log.glide_release_kept"] = "WASD Control: glider: character {0} keeps gliding: no tumble would catch the fall now ({1}).",
+        ["log.flight_bail_kept"] = "WASD Control: flight: character {0} keeps flying: no tumble would catch the fall now ({1}).",
         ["log.ledge_refused"] = "WASD Control: ledge: tumble for character {0} refused ({1}).",
         ["log.unstick_back"] = "WASD Control: stuck where no step works: walking back {0:0.0} m to the last spot it could walk from.",
         ["notice.talk_choice"] = "Reply {0} of {1}: {2}  (A says it)",
@@ -109,6 +140,14 @@ public static class Strings
         ["log.leap_refused"] = "WASD Control: leap: refused for character {0} ({1}); it jumps in place.",
         ["log.leap_plan"] = "WASD Control: leap: no leap ({0}) past {1:0.0} m.",
         ["log.jump_ask"] = "WASD Control: jump: asked {0} at {1:0.0} m/s, slope {2:0} degrees ({3}).",
+        ["log.glide_open"] = "WASD Control: glider: character {0} opens it with {1:0.0} m of air ({2}).",
+        ["log.glide_refused"] = "WASD Control: glider: refused for character {0} ({1}).",
+        ["log.glide_land"] = "WASD Control: glider: character {0} lands after {1:0.0} s ({2:0.0} m to walkable ground, sinking {3:0.0} m/s).",
+        ["log.glide_end"] = "WASD Control: glider: character {0} stops gliding ({1}) after {2:0.0} s.",
+        ["log.flight_start"] = "WASD Control: flight: character {0} takes off ({1}).",
+        ["log.flight_refused"] = "WASD Control: flight: refused for character {0} ({1}).",
+        ["log.flight_land"] = "WASD Control: flight: character {0} lands after {1:0.0} s ({2:0.0} m to walkable ground).",
+        ["log.flight_end"] = "WASD Control: flight: character {0} stops flying ({1}) after {2:0.0} s.",
         ["log.jump_start"] = "WASD Control: jump: character {0} plays {1} ({2} ticks).",
         ["log.jump_refused"] = "WASD Control: jump: refused for character {0} ({1}).",
         ["log.jump_no_data"] = "WASD Control: jump: no jump techniques in the game data (the data mod with the clips is not loaded); the jump stays off.",
@@ -134,6 +173,24 @@ public static class Strings
         ["prompt.fight_r3"] = "R3: target",
         ["prompt.fight_leave"] = "LT+B: leave",
         ["prompt.fight_swap"] = "LT+X: swap",
+        ["prompt.flight_climb"] = "RT / LT: climb / descend",
+        ["prompt.flight_boost"] = "L3: boost",
+        ["prompt.flight_glider"] = "A: glider",
+        ["prompt.flight_bail"] = "R3: bail out",
+        ["prompt.flight_views"] = "Y / X: views",
+        // the glider's strip (2026-11-29, the user: "The Glider's context menu doesn't update to reflect you can boost for speed with it")
+        ["prompt.glide_steer"] = "Left stick: steer",
+        ["prompt.glide_dive"] = "Hold L3: dive faster",
+        ["prompt.glide_letgo"] = "A / R3: let go",
+        ["prompt.glide_fly"] = "Hold A: fly",
+        ["prompt.glide_steer_kb"] = "W A S D: steer",
+        ["prompt.glide_dive_kb"] = "Hold Shift: dive faster",
+        ["prompt.glide_letgo_kb"] = "JUMPKEY: let go",
+        ["prompt.glide_fly_kb"] = "Shift+T: fly",
+        ["prompt.flight_climb_kb"] = "Look up / down: climb / descend",
+        ["prompt.flight_boost_kb"] = "Hold Shift: boost",
+        ["prompt.flight_glider_kb"] = "JUMPKEY: glider",
+        ["prompt.flight_land_kb"] = "Shift+T: land",
         ["win.manual_combat"] = "Manual combat",
         ["log.manual_combat_linked"] = "WASD Control: ManualCombat linked: persisted ON/OFF toggle and controller fight layer on (RT attack, LT block, B dodge, R3 target, LT+B leave, LT+X swap).",
         ["log.manual_combat_toggle"] = "WASD Control: ManualCombat {0} ({1}).",
@@ -168,7 +225,13 @@ public static class Strings
         ["notice.view.shoulder"] = "PZA's WASD & Controller Support: over-the-shoulder view (Z)",
         ["notice.view.first"] = "PZA's WASD & Controller Support: first person (N)",
         ["notice.view.normal"] = "PZA's WASD & Controller Support: normal view",
+        ["notice.view.gun"] = "PZA's WASD & Controller Support: gun view (mouse or right stick aims, left click or RT fires, B or Shift+Enter leaves)",
         ["log.view"] = "WASD Control: {0}.",
+        ["log.aircombat_linked"] = "WASD Control: PZA's Air Combat linked (AirCombatApi v{0}): the Gun view drives a manned flak gun.",
+        ["log.aircombat_partial"] = "WASD Control: PZA's Air Combat found (AirCombatApi v{0}), but these are missing: {1}. Without Manning or MountPose the Gun view stays off.",
+        ["log.gun_enter"] = "WASD Control: manning flak gun {0}: Gun view.",
+        ["log.gun_fire"] = "WASD Control: flak gun {0} fired.",
+        ["log.gun_leave"] = "WASD Control: leaving flak gun {0}.",
         ["log.pad_found"] = "WASD Control: game controller found: {0} (slot {1}).",
         ["log.pad_lost"] = "WASD Control: game controller {0} disconnected.",
         ["log.pad_ready"] = "WASD Control: game controller {0} read idle: in use.",
@@ -199,8 +262,11 @@ public static class Strings
         ["win.less"] = "-",
         ["win.more"] = "+",
         ["win.normal"] = "Normal",
-        ["win.invert"] = "Invert look up / down",
-        ["win.side"] = "Over-the-shoulder camera: which shoulder",
+        ["win.invert"] = "Invert look",
+        ["win.side"] = "Shoulder side",
+        ["win.weapon"] = "Weapon in hand (the character you steer)",
+        ["win.weapon_hip"] = "HIP",
+        ["win.weapon_none"] = "Weapon in hand: steer a character first",
         ["win.left"] = "Left",
         ["win.right"] = "Right",
         ["win.steer"] = "Steer distance: {0} (10 is about a metre)",
@@ -227,22 +293,25 @@ public static class Strings
         ["tiny.on"] = "WASD ON",
         ["tiny.off"] = "WASD OFF",
         ["help.1"] = "WASD & Controller steers the first selected character with W A S D, relative to the camera, and the camera follows them. Let go and they stop. Each step points a few metres ahead along the ground: it climbs stairs and slopes, slides along a wall, column or corner that blocks the way, and stops short of a ledge. The CONTROL tab's Steer distance sets how far ahead (Short 3 m, Normal 4 m, Long 6 m, Longer 8 m; any value on Settings > Mods).",
-        ["help.2"] = "Views: over the shoulder and first person. In a view the mouse looks around, the cursor in the middle is your crosshair: right-click a person for their menu, an object for its action; left-click one of your people to see their info. Hold Alt for a free cursor. Bare ground does nothing: walk with W A S D. While you carry someone the views move out of the way: over the shoulder looks from higher and further back, first person from a little further forward. The CONTROL tab's two sliders (also on Settings > Mods): Look speed, 0.1 to 2 (1 is normal; - and + step by 0.05), and the field of view, 30 to 110 degrees (the game's camera is 45 from Meitou 0.27, 50 before): in first person it sets the first-person view's, otherwise the over-the-shoulder view's (both are on Settings > Mods; about 90 in first person gives a wide view for aiming). Photo mode keeps its own lens, and PZA's Camera's 0.5x lens comes back when you leave the view. The over-the-shoulder view has its own height and distance (CONTROL tab, also on Settings > Mods): height 10 to 28 (default 15, about 1.5 m above the feet), distance 12 to 60 (default 20, about 2 m behind). Rocks and low walls behind you lift the camera over them; gates, arches and roofs above you no longer do.",
+        ["help.2"] = "Views: over the shoulder and first person. In a view the mouse looks around, the cursor in the middle is your crosshair: right-click a person for their menu, an object for its action; left-click one of your people to see their info. Hold Alt for a free cursor. Bare ground does nothing: walk with W A S D. While you carry someone the views move out of the way: over the shoulder looks from higher and further back, first person from a little further forward. The CONTROL tab's two sliders (also on Settings > Mods): Look speed, 0.1 to 2 (1 is normal; - and + step by 0.05), and the field of view, 30 to 110 degrees (the game's camera is 45 from Meitou 0.27, 50 before): in first person it sets the first-person view's, otherwise the over-the-shoulder view's (both are on Settings > Mods; about 90 in first person gives a wide view for aiming). Photo mode keeps its own lens, and PZA's Camera's 0.5x lens comes back when you leave the view. In first person at a full run, looking ahead, the view rises about 9 cm so the swinging hands stay out of it (setting First-person run view: Clear; As is keeps it still). Indoors, both views keep the building's roof and upper floors drawn, so you see the ceiling, not the sky (setting Roofs indoors: Drawn; Hidden gives the game's own view, the floors above you taken away as seen from the top-down camera, which the normal view always uses). The over-the-shoulder view has its own height and distance (CONTROL tab, also on Settings > Mods): height 10 to 28 (default 15, about 1.5 m above the feet), distance 12 to 60 (default 20, about 2 m behind). Rocks and low walls behind you lift the camera over them; gates, arches and roofs above you no longer do.",
         ["help.3"] = "Controller: any pad Windows or Steam knows. A Switch Pro controller needs Meitou started through Steam (Steam Input). A pad that presses buttons by itself is ignored, with a line in the log.",
-        ["help.4"] = "Controller dials: hold RB for the squad dial, LB for the screens dial, LB and RB together for the orders dial (Stances: Kenshi's eight orders, lit when on; Tasks: stop, medic, rescue, prospect, put down, clear jobs, rest, select all; Weapons: auto, hip weapon, fists; the D-pad left / right turns its page). Aim with the right stick, let go to pick; B cancels, and letting go without aiming does nothing. A slice that doesn't apply now is dimmed and stays in its place. If a pick changes nothing in the game, a note says so. While a dial is open time runs at a quarter (no other mod needed; with PZA's SlowMo installed, through SlowMo); the main tab's \"Time while a controller dial is open\" picks Slow, Pause or Normal. Your own pause or speed change always wins. While you use the controller, a line at the top of the screen says what its buttons do right now (setting Controller prompts). Tap A on a person, a door or one of your containers: the safe extra option named under the crosshair (talk, trade, first aid, pick up, loot; open, close, lock a door; your own chest's inventory), never an attack, a lockpick or a theft: those stay on hold RT.",
-        ["help.6"] = "Ledges (main tab, also Settings > Mods): STOP keeps your character 75 cm short of a drop. FALL lets them walk right to the edge; push on and they tumble over it as a limp body, carried by their run. Only a drop of 1.5 m or more tumbles them, at a ledge or the top of a cliff; steps, stairs and curbs never do. A wall, parapet or railing at the edge stops them: they just stand there. A drop of up to 3 m does nothing; past that each leg takes blunt damage by how fast the body hit, as a fall from that height: 13.5 for every metre past 3 m (about 40 a leg from 6 m, 80 from 9 m, 100 from 10.4 m, at most 150 from 14 m). Rolling down a slope after landing adds nothing. Higher falls hurt the chest and stomach (from 8 m) and the head (from 10 m) as well, and can kill: about 33 m for a 100-HP chest; the Rebirth bridge kills anyone. Jumping toward a drop of 1.5 m or more (within 2.5 m) with FALL on leaps off it: a limp body thrown in an arc, as a fall. A high fall breaks the legs and they crawl until healed. A fall never cuts a leg off; a high one can kill. Only the character you steer ever falls, never anyone else; one fall at a time, 3 s between falls; a fall ends once the body lies on the ground (a body stuck in the air is nudged down, and every fall ends within 20 s), then they get up the game's own way. While they tumble the game counts them as down (enemies may leave them be, a drawn weapon is put away). Off by default. If a Meitou update changes what this needs, FALL shows unavailable and steps stop at ledges as before. Jump (Settings > Mods): ON jumps with Shift+U or the bottom button on nothing; OFF turns the jump off entirely (its animations never play).",
-        ["help.5"] = "The Keys tab changes the mod's keys. Shift+U jumps; Shift+F orders the rest of your active squad to follow you (press again to stop following). Sneak and walk / run speed stay the game's own keys (by default Numpad 4 and Numpad 6; your own bindings in the game's controls are kept); on a controller, L3 sneaks and how far you push the left stick picks walk, jog or run. Recommended with it: PZA's SlowMo for Meitou (its slow motion, kill cam and window; the D-pad and the dials then go through it). PZA's WASD & Controller Support is by PZA, inspired by Direct Control for Kenshi (smokefoolius).",
+        ["help.4"] = "Controller dials: hold RB for the squad dial, LB for the screens dial, LB and RB together for the orders dial (Stances: Kenshi's eight orders, lit when on; Tasks: stop, medic, rescue, prospect, put down, clear jobs, rest, select all; Weapons: auto, hip weapon, fists, also on the keyboard and mouse: the window's Control tab, row Weapon in hand; the D-pad left / right turns its page). Aim with the right stick, let go to pick; B cancels, and letting go without aiming does nothing. A slice that doesn't apply now is dimmed and stays in its place. If a pick changes nothing in the game, a note says so. While a dial is open time runs at a quarter (no other mod needed; with PZA's SlowMo installed, through SlowMo); the main tab's \"Time while a controller dial is open\" picks Slow, Pause or Normal. Your own pause or speed change always wins. While you use the controller, a line at the top of the screen says what its buttons do right now (setting Controller prompts). Tap A on a person, a door or one of your containers: the safe extra option named under the crosshair (talk, trade, first aid, pick up, loot; open, close, lock a door; your own chest's inventory), never an attack, a lockpick or a theft: those stay on hold RT. With PZA's CATS installed, LT + RB opens called strikes on the enemy nearest the crosshair: the right stick moves the pointer, A on a body part selects it and A again queues it, LT + RB again plays the plan, B closes; that RB press never switches squad members or opens the squad wheel.",
+        ["help.6"] = "Ledges (main tab, also Settings > Mods): STOP keeps your character 75 cm short of a drop. FALL lets them walk right to the edge; push on and they tumble over it as a limp body, carried by their run. Only a drop of 1.5 m or more tumbles them, at a ledge or the top of a cliff; steps, stairs and curbs never do. A wall, parapet or railing at the edge stops them: they just stand there. A drop of up to 3 m does nothing; past that each leg takes blunt damage by how fast the body hit, as a fall from that height: 13.5 for every metre past 3 m (about 40 a leg from 6 m, 80 from 9 m, 100 from 10.4 m, at most 150 from 14 m). Rolling down a slope after landing adds nothing. Higher falls hurt the chest and stomach (from 8 m) and the head (from 10 m) as well, and can kill: about 33 m for a 100-HP chest; the Rebirth bridge kills anyone. Jumping toward a drop of 1.5 m or more (within 2.5 m) with FALL on leaps off it: a limp body thrown in an arc, as a fall. A high fall breaks the legs and they crawl until healed. A fall never cuts a leg off; a high one can kill. Only the character you steer ever falls, never anyone else; one fall at a time, 3 s between falls; a fall ends once the body lies on the ground (a body stuck in the air is nudged down, and every fall ends within 20 s), then they get up the game's own way. While they tumble the game counts them as down (enemies may leave them be, a drawn weapon is put away). Off by default. If a Meitou update changes what this needs, FALL shows unavailable and steps stop at ledges as before. Jump (Settings > Mods): ON jumps with the jump key (JUMPKEY now; Settings > Mods > Jump key: Shift+Space, Shift+I or Ctrl+Shift+U) or the bottom button on nothing; OFF turns the jump off entirely (its animations never play).",
+        ["help.7"] = "Glider (Settings > Mods, on by default): jump, then press jump again in the air (JUMPKEY or the bottom button with nothing under the crosshair), or jump toward a drop of 2.5 m or more, and a glider opens over your head, as in Breath of the Wild. You sink about 1.4 m a second; push W A S D or the stick to fly that way at about 5.5 m a second, let go and you drift slowly ahead. You land softly on the first ground you reach, with no fall damage, and get up at once. A wall stops you and you slide down it. Hold Shift (or press in the left stick) to dive: you sink about 6 m a second and fly faster ahead; let go and the glide levels off. Press jump again (or R3) to let go of the glider: close to the ground you land, higher up you fall and tumble; if a fall can't start just then (right after another one), the glider stays open and you can let go again a moment later. Flight (Settings > Mods, Controlled Flight): Shift+T or holding the bottom button takes off; W A S D or the stick steers where you look, RT / LT climb and descend, Shift or L3 boosts, R3 bails out, a jump press switches to the glider. Flight pose: Arms back (the game's own sneak run, arms swept back) or Jump. While you glide or fly, the line at the top of the screen names these controls, for the keyboard or the controller, whichever you use. Only the character you steer glides or flies; nothing about either is saved.",
+        ["help.8"] = "Flak guns (with PZA's Air Combat installed): when the character you steer mans a flak gun, the view goes behind the gun at once, looking along the barrel. The mouse or the right stick aims it (all the way round, from 5 degrees down to 85 up); left click or RT fires (hold to keep firing, one shell per reload). The crosshair turns green as the chance to hit the aircraft nearest your aim rises, and a bar under it fills while the gun reloads. B or Shift+Enter leaves the gun (Air Combat's own Leave works too) and the view you had comes back. Z or N switches to the shoulder or first-person view while you stay on the gun; there the gun aims and fires by itself. Your character never walks off the gun while you aim.",
+        ["help.9"] = "Vehicles (with deseven's VehicleFramework, e.g. MadBeep's carts and helicopters): Shift+Enter boards the nearest vehicle with a free seat and gets you out again (or the Orders dial's VEHICLE page). In the driver's seat W A S D or the stick drive it toward where you push, turned by the camera; let go and it stops. A helicopter on the ground takes off with JUMPKEY (pad A) or a push: the rotor spins up for about 3 seconds, then it rises straight up and hovers; letting go meanwhile does not stop the take-off. In the air push to fly that way, and JUMPKEY (pad A) switches Hover and Land: Land sets it down on the nearest spot that takes it. A passenger's keys do nothing (the driver steers).",
+        ["help.5"] = "The Keys tab changes the mod's keys. JUMPKEY jumps (Settings > Mods > Jump key: Shift+Space, Shift+I or Ctrl+Shift+U; Shift+U is PZA's Supply Lines' Supply Ledger); Shift+F orders the rest of your active squad to follow you (press again to stop following). Sneak and walk / run speed stay the game's own keys (by default Numpad 4 and Numpad 6; your own bindings in the game's controls are kept); on a controller, L3 sneaks and how far you push the left stick picks walk, jog or run. Recommended with it: PZA's SlowMo for Meitou (its slow motion, kill cam and window; the D-pad and the dials then go through it). PZA's WASD & Controller Support is by PZA, inspired by Direct Control for Kenshi (smokefoolius).",
         ["pad.1"] = "Left stick: move (relative to the camera); light push walk, medium jog, full run",
         ["pad.2"] = "Left stick click (L3): sneak on / off. Right stick click (R3) during a jump: dive (a ragdoll, GTA style)",
         ["pad.3"] = "Right stick: look around / turn the camera",
         ["pad.21"] = "Right stick left / right with PZA's Director's Kit on a locked camera (Isometric, Diorama, Side view): flick to the next quadrant",
         ["pad.4"] = "Right stick click (R3): focus on the selected character and the camera behind you (as F); hold to look back; during a jump: dive",
-        ["pad.5"] = "Bottom button (Xbox A, Switch B): in a window: click (the right stick moves the pointer); picks in a menu; in the world: the safe option named under the crosshair; with nothing under the crosshair: jump (Shift+U on the keyboard)",
+        ["pad.5"] = "Bottom button (Xbox A, Switch B): in a window: click (the right stick moves the pointer); picks in a menu; in the world: the safe option named under the crosshair; with nothing under the crosshair: jump (JUMPKEY on the keyboard)",
         ["pad.6"] = "Right button (Xbox B, Switch A): select / inspect; closes a window; cancels a dial",
         ["pad.7"] = "Top button (Xbox Y, Switch X): over-the-shoulder view",
         ["pad.8"] = "Left button (Xbox X, Switch Y): first-person view",
         ["pad.9"] = "LB / L: tap previous squad member; hold for the screens dial (map, inventory, character, squads, build, crafting, tech, faction, hide UI; right stick aims, let go to open, B cancels); with the UI hidden LB brings it back",
-        ["pad.10"] = "RB / R: tap next squad member; hold for the squad wheel (right stick aims, let go to take control; top: everyone; bottom: squad pace; left: follow me; B cancels)",
+        ["pad.10"] = "RB / R: tap next squad member; hold for the squad wheel (right stick aims, let go to take control; top: everyone; bottom: squad pace; left: follow me; B cancels); LT + RB: PZA's CATS called strikes, when installed",
         ["pad.19"] = "LB + RB together (L + R): hold for the orders dial (stances lit when on; D-pad left / right: the tasks and weapons pages; right stick aims, let go to pick, B cancels)",
         ["pad.20"] = "In build mode: A places at the pointer (right stick); LB / RB rotate; D-pad up / down height, left / right slope; LT + D-pad up / down the floor; X undo; Y confirm; B drops the held building (with none held it closes build mode)",
         ["pad.11"] = "LT / ZL (hold): highlight; with RT / ZR: loot / steal; with the right button: stop",
@@ -276,6 +345,12 @@ public static class Strings
         ["weapon.hip"] = "HIP WEAPON",
         ["weapon.fists"] = "FISTS",
         ["pad.22"] = "In the title menu and the save / load / Esc menus: D-pad or left stick move between the buttons and boxes (up / down move the save list), the bottom button presses; on a name box it opens the controller keyboard (D-pad moves, bottom button types, X deletes, Y space, LB capitals, CLEAR empties the box, B closes); the right stick still moves the pointer; in a PZA window (Cat Crawlers' table, the SlowMo or Director's Kit window) the D-pad picks its buttons and answers and the bottom button presses, while the sticks stay yours",
+        ["prompt.cats_dpad"] = "D-pad: part",
+        ["prompt.cats_a"] = "A: queue",
+        ["prompt.cats_x"] = "X: undo",
+        ["prompt.cats_y"] = "Y: next",
+        ["prompt.cats_play"] = "LT+RB: play",
+        ["prompt.cats_b"] = "B: close",
         ["log.new_world"] = "WASD Control: a new world: the last world's steering, waits, holds and view are dropped.",
         ["debug.shoulder"] = "PZA's WASD: shoulder view on / off",
         ["debug.shoulder_now"] = "PZA's WASD: view {0}",
@@ -331,6 +406,33 @@ public static class Strings
         ["task.rescue"] = "RESCUE",
         ["task.prospect"] = "PROSPECT",
         ["task.rest"] = "REST",
+        ["orders.vehicle"] = "VEHICLE",
+        ["vehicle.board"] = "BOARD",
+        ["vehicle.leave"] = "GET OUT",
+        ["vehicle.flight"] = "HOVER / LAND",
+        ["prompt.vehicle_drive"] = "Stick: drive (push harder: faster); in the air RT / LT: up / down",
+        ["prompt.vehicle_flight"] = "A: take off / hover / land",
+        ["prompt.vehicle_leave"] = "LB + RB, VEHICLE: get out",
+        ["prompt.vehicle_passenger"] = "Passenger: the driver steers",
+        ["prompt.vehicle_views_kb"] = "Z / N: views",
+        ["prompt.vehicle_drive_kb"] = "W A S D: drive",
+        ["prompt.vehicle_flight_kb"] = "JUMPKEY: take off / hover / land",
+        ["prompt.vehicle_leave_kb"] = "Shift+Enter: get out",
+        ["notice.vehicle_none"] = "No vehicle with a free seat nearby",
+        ["notice.vehicle_hover"] = "Hover",
+        ["notice.vehicle_land"] = "Land",
+        ["notice.vehicle_takeoff"] = "Taking off: the rotor spins up for a few seconds",
+        ["log.vehicles_linked"] = "WASD Control: VehicleFramework linked ({0}): W A S D and the stick drive its vehicles, Shift+Enter boards and gets out.",
+        ["log.vehicles_partial"] = "WASD Control: VehicleFramework found, but {0} not as expected: vehicles not driven.",
+        ["log.hands_on"] = "WASD Control: the VehicleFramework's air pilot is patched: the stick flies a hovering or cruising helicopter in space.",
+        ["log.hands_missing"] = "WASD Control: VehicleFramework's air pilot not as expected ({0}): helicopters fly by points only.",
+        ["log.hands_failed"] = "WASD Control: the VehicleFramework's air pilot could not be patched ({0}): helicopters fly by points only.",
+        ["log.hands_take"] = "WASD Control: hands on vehicle {0} in the air.",
+        ["log.vehicle_in"] = "WASD Control: in vehicle {0} as {1}.",
+        ["log.vehicle_left"] = "WASD Control: out of vehicle {0}.",
+        ["log.vehicle_board"] = "WASD Control: boarding vehicle {0}.",
+        ["log.vehicle_leave"] = "WASD Control: getting out of vehicle {0}.",
+        ["log.vehicle_takeoff"] = "WASD Control: vehicle {0} takes off (Hover mode; a release during the spin-up and climb keeps it going).",
         ["task.select_all"] = "SELECT ALL",
         ["target.line"] = "{0}: A {1} · hold RT: menu",
         ["target.door"] = "Door",
@@ -382,9 +484,14 @@ public static class Strings
     public static string Get(string key)
     {
         if (!EnTable.TryGetValue(key, out var en)) return key;
-        if (s_language is null || key.StartsWith("log.", StringComparison.Ordinal) || en.Contains('{')) return en;
-        return s_language.T(key);
+        if (s_language is null || key.StartsWith("log.", StringComparison.Ordinal) || en.Contains('{')) return Jump(en);
+        return Jump(s_language.T(key));
     }
+
+    /// <summary>The jump key's name in a text (the token JUMPKEY: the key is a setting since 2026-12-10, Shift+Space, Shift+I or Ctrl+Shift+U).</summary>
+    public const string JumpToken = "JUMPKEY";
+
+    static string Jump(string text) => text.Contains(JumpToken, StringComparison.Ordinal) ? text.Replace(JumpToken, Driver.JumpKeyName, StringComparison.Ordinal) : text;
 
     public static string Format(string key, params object[] args) => string.Format(CultureInfo.InvariantCulture, Get(key), args);
 }

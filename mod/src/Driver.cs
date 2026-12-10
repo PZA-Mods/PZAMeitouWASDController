@@ -30,6 +30,8 @@ public static class Driver
     static Vector2 s_intent;
     /// <summary>The last world tick an order went out (one order per world tick at most).</summary>
     static long s_orderTick = long.MinValue;
+    /// <summary>The last steering move order's goal (the speed probe's distance to it).</summary>
+    static Vector3? s_lastGoal;
     /// <summary>The character the last order went to; a stop goes to it on release.</summary>
     static CharacterId? s_moving;
     /// <summary>The controlled character last reported (a line when it changes).</summary>
@@ -44,7 +46,7 @@ public static class Driver
     /// <summary>V: the toggle, as in the RE_Kenshi plugin (the user's choice, 2026-11-15, over the Shift-letter rule; V is unbound in Meitou
     /// and the install's controls.cfg). Plain V only: Ctrl+V is the free camera's paste, and Ctrl (orbit) and P (photo mode) are never ours.</summary>
     /// <summary>G: take control of your character under the pointer, as in the plugin; plain G only, unbound in Meitou; only while on.
-    /// (No speed key of ours: walk / run speed is the game's cycle_run_speed, Numpad 6 by default (the user's own controls.cfg binds it to X); the user
+    /// (No speed key of ours: the install's controls.cfg binds cycle_run_speed to X and Meitou reads it, so X is Meitou's run speed; the user
     /// chose that over a copy of it, 2026-11-16.)</summary>
     /// <summary>Z: over-the-shoulder view on / off; N: first person on / off (the plugin had Ctrl and P; the user chose Z and N, 2026-11-16).
     /// Plain keys, unbound in Meitou and the install's controls.cfg; only while on.</summary>
@@ -86,8 +88,28 @@ public static class Driver
         if (!On) return;
 
         s_takePressed = plain && input.WasPressed(Keys.Of(KeyAction.Take));
-        // Shift+U: jump (user 2026-11-20: not Shift+I, I is the inventory key; U is the one letter no game, Direct Control or PZA key uses)
-        if (shift && !ctrl && !alt && input.WasPressed(Key.U) && JumpOn) s_jumpPressed = true;
+        // PZA's Air Combat's Gun view (AirCombatLink, 2026-12-04): left mouse (the pointer pinned) or RT fires, Shift+Enter or B leaves the gun
+        // (Shift+Enter since 0.12.1: Shift+O is LEAF on Meitou's window key; user 2026-12-10 "Shift+O is the LEAF Menu so now this conflicts")
+        if (AirCombatLink.GunActive)
+        {
+            AirCombatLink.Input(Look.On, editing, input.IsDown(MouseButton.Left), pad.Connected && pad.Down(PadButton.RightTrigger));
+            if (shift && !ctrl && !alt && input.WasPressed(Key.Enter)) AirCombatLink.LeavePressed = true;
+            if (pad.Connected && Pad.WasPressed(PadButton.East)) AirCombatLink.LeavePressed = true;
+        }
+        // Shift+Enter off the gun: board the nearest vehicle of deseven's VehicleFramework on foot, get out while riding (VehicleDrive)
+        else if (shift && !ctrl && !alt && input.WasPressed(Key.Enter)) VehicleDrive.BoardOrLeavePressed = true;
+        // the jump key (a setting since 2026-12-10: Shift+U went to PZA's Supply Lines' Supply Ledger): Shift+I, or Ctrl+Shift+U
+        var (jumpLetter, jumpCtrl) = JumpChord(Settings.JumpKey);
+        if (shift && ctrl == jumpCtrl && !alt && input.WasPressed(jumpLetter) && JumpOn) s_jumpPressed = true;
+        // Shift+Space jumps without pausing: Meitou reads Pause from this tick's actions (WorldSession), so the press is taken out here
+        if (SwallowPause(On, JumpOn, editing, shift, ctrl, alt, input.WasPressed(Key.Space), Settings.JumpKey))
+        {
+            Access.SetAction(state, InputAction.Pause, false, false, false);
+            Counters.Add("jump.pause_swallowed");
+        }
+        // Shift+T: toggle controlled 3D flight (T is free of Direct Control and all PZA mods)
+        if (shift && !ctrl && !alt && input.WasPressed(Key.T) && FlightOn) s_flightPressed = true;
+        s_flightShiftHeld = shift && !ctrl && !alt;
         bool shoulder = plain && input.WasPressed(Keys.Of(KeyAction.Shoulder)), first = plain && input.WasPressed(Keys.Of(KeyAction.First));
         if (shoulder || first) Views.Set(Views.Next(Views.Current, new ViewInput(shoulder, first)), ShowNotice);
 
@@ -184,7 +206,30 @@ public static class Driver
             PadControlTick(rig, state);
             return;
         }
-        bool chord = OrdersDial.Chord.Step(Dial.Clock(), pad.Down(PadButton.LeftBumper), pad.Down(PadButton.RightBumper), Pad.WasPressed(PadButton.LeftBumper),
+        // PZA's CATS (CatsLink; the user, 2026-11-20: "LT + RB works"): LT + RB opens called strikes on the target nearest the crosshair
+        // (CATS's Shift+N); while picking it plays the plan. That RB press is CATS's until it is let go: no squad switch, no squad wheel.
+        if ((mayDial || CatsLink.Picking) && !s_catsRb && CatsRules.Opens(pad.Down(PadButton.LeftTrigger), Pad.WasPressed(PadButton.RightBumper),
+                SquadWheel.IsOpen || OrdersDial.IsOpen || OrdersDial.Chord.Active) && CatsLink.Available)
+        {
+            bool playing = CatsLink.Picking;
+            if (CatsLink.Toggle()) { s_catsRb = true; Counters.Add(playing ? "pad.cats_play" : "pad.cats_open"); }
+        }
+        // PZA's CATS v2 (the user, 2026-11-21: "need joypad to be able to select the body parts too"): while picking, D-pad moves between
+        // body parts, A queues, X undoes, Y next target; the right stick keeps the pointer for the panel's buttons
+        if (s_catsA && !pad.Down(PadButton.South)) s_catsA = false;
+        if (CatsLink.Picking && CatsLink.HasPad && CatsRules.PadInput(Pad.WasPressed(PadButton.DPadUp), Pad.WasPressed(PadButton.DPadDown),
+                Pad.WasPressed(PadButton.DPadLeft), Pad.WasPressed(PadButton.DPadRight), Pad.WasPressed(PadButton.South),
+                Pad.WasPressed(PadButton.West), Pad.WasPressed(PadButton.North)) is { } catsInput && CatsLink.Pad(catsInput))
+        {
+            Counters.Add("pad.cats_" + catsInput);
+            if (catsInput == "a") s_catsA = true;   // the press is the pick's: no pointer click, not now, not on its release
+        }
+        if (s_catsRb)
+        {
+            SquadWheel.Abort();
+            if (!pad.Down(PadButton.RightBumper)) s_catsRb = false;
+        }
+        bool chord = !s_catsRb && OrdersDial.Chord.Step(Dial.Clock(), pad.Down(PadButton.LeftBumper), pad.Down(PadButton.RightBumper), Pad.WasPressed(PadButton.LeftBumper),
                 Pad.WasPressed(PadButton.RightBumper), mayDial && !SquadWheel.IsOpen && !ScreenWheel.IsOpen);
         if (DialRules.OrdersHasPad(chord, OrdersDial.IsOpen))   // open: the release of both bumpers on one tick still reaches it (DialRules)
         {
@@ -193,7 +238,7 @@ public static class Driver
             OrdersDial.Pad(Player!, pad, mayDial);
             return;   // the chord has the pad (the dial, or the bumpers still held after a pick)
         }
-        switch (SquadWheel.Pad(Player!, pad, s_controlled))
+        switch (s_catsRb ? WheelResult.None : SquadWheel.Pad(Player!, pad, s_controlled))
         {
             case WheelResult.Tap: PressGame(session, Act.NextCharacter); break;   // RB tapped: the next member, as before
             case WheelResult.Everyone: PressGame(session, Act.SelectAll); return;   // the dial's top slice: the whole squad, as ~
@@ -219,11 +264,26 @@ public static class Driver
         bool mcReloading = pad.Down(PadButton.LeftTrigger) && ManualCombatLink.Active && !ManualCombatLink.InFight && ManualCombatLink.HasCrossbow && ManualCombatLink.Empty;
         if (mayDial && !mcReloading && Pad.WasPressed(PadButton.South))
         {
+            // While flying or tumbling, tapping A switches to Glider / recovers without being stolen by SafeExtra below.
+            if (IsFlyingNow || TumbleSystem.Tumbling is not null) s_jumpPressed = true;
             // a safe action only when there is one (play test 2026-11-20, after a fight: the pointer or crosshair on a body or a person with no
             // safe option took A, said "nothing to do", and the character never jumped; headless run: 3 of 3 A presses went to extra.none.person)
-            if (JumpOn && JumpRules.APress(SafeExtra.Verb is not null) == TapResult.Jump) s_jumpPressed = true;
+            else if (JumpOn && JumpRules.APress(SafeExtra.Verb is not null) == TapResult.Jump) s_jumpPressed = true;
             else SafeExtra.Give(Player!);
         }
+        // Hold A (350 ms) on pad: ignite/toggle Controlled Flight cleanly without clashing with tap A (Jump / Glider).
+        if (mayDial && !mcReloading && FlightOn && pad.Down(PadButton.South)
+            && (SafeExtra.Verb is null || IsFlyingNow || IsGlidingNow || TumbleSystem.Tumbling is not null))
+        {
+            if (s_aHoldSince < 0) s_aHoldSince = Environment.TickCount64;
+            else if (!s_aHoldFired && Environment.TickCount64 - s_aHoldSince >= 350)
+            {
+                s_aHoldFired = true;
+                s_flightPressed = true;
+                Counters.Add("flight.pad_hold_a");
+            }
+        }
+        else { s_aHoldSince = -1; s_aHoldFired = false; }
         if (Menus.Pad(Player!, pad)) return;   // a menu is open: the pad picks in it (D-pad, interact, select)
 
         if (!window) PadViews(pad);   // Y / X switch views only outside windows (in a PZA window they are its own; play test 2026-11-20)
@@ -317,6 +377,11 @@ public static class Driver
             s_eastClosed = true;   // the panel's Esc, as the keyboard's (a choice or search first, else it closes); not the game menu under it
             Counters.Add("pad.close_settings");
         }
+        else if (Pad.WasPressed(PadButton.East) && CatsLink.Picking && CatsLink.Close())
+        {
+            s_eastClosed = true;   // PZA's CATS's picking: B closes it, not the game's Esc menu under it
+            Counters.Add("pad.close_cats");
+        }
         else if (Pad.WasPressed(PadButton.East) && Look.WindowOpen(Player!))
         {
             s_closeBefore = [.. Access.OpenScreens(Player!)];
@@ -328,7 +393,7 @@ public static class Driver
         // A is the left button while a game window is open (pick up, drop, buy, sell); otherwise free (0.9.21).
         if (Look.WindowOpen(Player!) || s_aDown)
         {
-            if (Pad.WasPressed(PadButton.South) && !MenuNav.TookA)   // a press the menu took (a focused button, the keyboard) is no click
+            if (Pad.WasPressed(PadButton.South) && !MenuNav.TookA && !s_catsA)   // a press the menu took (a focused button, the keyboard) is no click
             {
                 s_aThroughLoop = panel && Access.LoopClick(MouseButton.Left, true);   // the settings panel takes the mouse from the game loop
                 if (!s_aThroughLoop) Click(MouseButton.Left, true);
@@ -343,6 +408,8 @@ public static class Driver
         }
         foreach (var (button, mouse) in PadMouse)
         {
+            if (button == PadButton.RightTrigger && IsFlyingNow) continue;   // RT climbs while flying; never fire ground interact
+            if (AirCombatLink.GunActive) continue;   // on a flak gun RT fires and B leaves it (AirCombatLink)
             bool closing = button == PadButton.East && s_eastClosed;
             if (Pad.WasPressed(button) && !closing)
             {
@@ -359,6 +426,10 @@ public static class Driver
 
     /// <summary>A went down as the left button in a window: its release is the button's too, even if the window closed meanwhile.</summary>
     static bool s_aDown;
+    /// <summary>An RB press that opened or played PZA's CATS: held until let go, so no squad switch or squad wheel follows it.</summary>
+    static bool s_catsRb;
+    /// <summary>A went to PZA's CATS's picking (CatsApi v2): neither its press nor its release is a click.</summary>
+    static bool s_catsA;
     /// <summary>That press went through the game loop (Meitou's settings panel), so its release does too.</summary>
     static bool s_aThroughLoop;
     /// <summary>A dial, menu or window had the right stick last tick; after it closes the stick looks again only once back under <see cref="StickCentre"/>.</summary>
@@ -484,6 +555,7 @@ public static class Driver
     {
         foreach (var (button, action) in PadGameKeys)
         {
+            if (button == PadButton.LeftStick && IsFlyingNow) continue;   // L3 boosts while flying; never toggle sneak
             if (!Pad.WasPressed(button)) continue;
 
             PressGame(session, action);
@@ -522,6 +594,11 @@ public static class Driver
     /// </summary>
     static void PadTriggers(PadState pad, WorldSession session)
     {
+        if (IsFlyingNow)
+        {
+            SetHighlight(session, false);   // LT descends while flying; never flash item highlights
+            return;
+        }
         bool zl = pad.Down(PadButton.LeftTrigger);
         SetHighlight(session, zl);
 
@@ -696,7 +773,7 @@ public static class Driver
 
     static void PadControlTick(global::Meitou.Game.Host.Cameras.StrategyCamera rig, ActionState state, bool window = false)
     {
-        if (!BuildPad.On && !s_pzaWindowTop)   // in build mode the D-pad is height, slope and floor (BuildPad); in a PZA window its buttons (MenuNav)
+        if (!BuildPad.On && !s_pzaWindowTop && !(CatsLink.Picking && CatsLink.HasPad))   // in build mode the D-pad is height, slope and floor (BuildPad); in a PZA window its buttons (MenuNav)
         {
             // D-pad up / down zoom, except with a window open (a PZA window's list, a trade: the camera stays; play test 2026-11-20)
             if (!window && Pad.WasPressed(PadButton.DPadUp)) rig.Zoom(1);
@@ -772,14 +849,30 @@ public static class Driver
     /// clearance (GameLoop.KeepEyeAboveGround) runs. Yaw and pitch stay the rig's, so turning, tilting and camera-relative W A S D keep working.</summary>
     /// <summary>The stick's tilt rate this control tick (radians a second), applied each frame; and the last frame's time.</summary>
     static float s_padTiltRate;
+    /// <summary>The first-person run lift now (0 to 1, eased toward Views.RunLiftShare).</summary>
+    static float s_runLift;
     static long s_frameAt;
 
     public static void OnFrame(object host)
     {
         WasdApi.Apply();   // another mod's SetNormalView, on the host thread
+        FlightVisual.Sync(host, Player is not null ? Access.Session(Player).World : null, s_controlled);
+        {
+            // WasdApi.Flight answers "Glide" while the steered character glides (LEAF's wings take the cruise pose, 2026-11-29)
+            var w = Player is not null ? Access.Session(Player).World : null;
+            bool gliding = w is not null && s_controlled is { } gid && GlideSystem.Gliding(w, gid);
+            WasdApi.PublishGlide(gliding ? s_controlled : null, gliding ? GlideSystem.Now(w!) : null);
+        }
         ViewLens.FreeCamera = Player is not null && Access.Session(Player).Camera.IsFree;
-        if (!On || Views.Current == View.Normal) ViewLens.Release("no view");
-        if (!On || Views.Current == View.Normal || Player is null) return;
+        float flightFov = On ? FlightVisual.FovKickDeg : 0f;
+        if (!On || (Views.Current == View.Normal && flightFov <= 0.05f)) ViewLens.Release("no view");
+        if (!On || Player is null) return;
+        if (Views.Current == View.Normal)
+        {
+            if (flightFov > 0.05f && !ViewLens.FreeCamera && !CameraFlick.Api.ShotBusy())
+                ViewLens.FrameKick(Access.HostCamera(host), flightFov);
+            return;
+        }
 
         var session = Access.Session(Player);
         if (session.Camera.IsFree)
@@ -811,7 +904,10 @@ public static class Driver
         }
 
         var camera = Access.HostCamera(host);
-        if (Views.Current != View.Normal) ViewLens.Frame(camera, Views.Current == View.First ? Settings.FirstFov : Settings.ShoulderFov);
+        FirstPersonHead.Frame(host, !FirstPersonHead.TestOff && FirstPersonHead.Wanted(On, Views.Current, CameraFlick.Api.ShotBusy(), Access.PhotoModeActive(session)), id);
+        RoofsIndoors.Frame(host, !RoofsIndoors.TestOff
+            && RoofsIndoors.Wanted(On, Views.Current, CameraFlick.Api.ShotBusy(), Access.PhotoModeActive(session), Settings.RoofsIndoors));
+        if (Views.Current != View.Normal) ViewLens.Frame(camera, (Views.Current == View.First ? Settings.FirstFov : Settings.ShoulderFov) + flightFov);
         var feet = Access.DrawnPosition(host, Access.Tracked(host, lead));
         Vector3? head = Views.Current == View.First ? Access.DrawnHead(Player, id) : null;
         if (Views.Current == View.First && head is null) Counters.Add("view.head_fallback");
@@ -822,11 +918,27 @@ public static class Driver
         if (s_padTiltRate != 0) Views.Tilt(s_padTiltRate * dt);   // the stick's tilt, frame by frame
         float pitch = Views.EasePitch();
         camera.Pitch = pitch;   // the views' own tilt, past the rig's limit
+        if (Views.Current == View.Gun)
+        {
+            // behind the flak gun's breech, looking along the aim (AirCombatLink publishes the pivot each tick)
+            float refY = AirCombatLink.Pivot.Y;
+            var (gunTarget, gunBoom) = GunRules.Pose(AirCombatLink.Pivot, camera.Yaw, pitch, (x, z) => Access.EyeGroundAt(session.Camera, x, z, refY),
+                Views.GroundClearance(camera.FieldOfView));
+            camera.Target = gunTarget;
+            camera.Distance = gunBoom;
+            Counters.Add("view.gun_frames");
+            return;
+        }
         bool carrying = !lead.Carrying.IsNone;
         if (carrying) Counters.Add("view.carrying");
         float groundRefY = feet.Y + (float)Settings.ShoulderHeight;
+        // first person at a full run: the eye eases up above the swinging hands (Views.RunLiftShare, 2026-11-30), over about a quarter second
+        float runWant = Views.Current == View.First ? Views.RunLiftShare(MeasuredSpeed, -MathF.Sin(pitch), Settings.FirstRunView,
+            lead.RunSpeed == global::Meitou.Simulation.Movement.SpeedMode.Free) : 0;
+        s_runLift += (runWant - s_runLift) * MathF.Min(1, dt / 0.25f);
+        if (runWant > 0) Counters.Add("view.run_lift");
         var (target, distance) = Views.Pose(Views.Current, feet, head, camera.Yaw, pitch, Keys.ShoulderSign, carrying,
-            (float)Settings.ShoulderHeight, camera.FieldOfView, (x, z) => Access.ShoulderGroundAt(session.Camera, x, z, groundRefY),
+            (float)Settings.ShoulderHeight, camera.FieldOfView, (x, z) => Access.ShoulderGroundAt(session.Camera, x, z, groundRefY), s_runLift,
             (float)Settings.ShoulderDistance);
         camera.Target = target;
         camera.Distance = distance;
@@ -850,6 +962,8 @@ public static class Driver
             TumbleSystem.SetSteered(null);
             WasdApi.Clear();   // holds end, nothing steered is reported
             StickSpeed.Off(session);   // the stick's walk / jog is put back (2026-12-04: V with the stick pushed left the character at a jog)
+            AirCombatLink.Off();
+            VehicleDrive.Reset();
             return;
         }
         Verifier.Tick(Player);   // the dials' checks after a pick (0.10)
@@ -862,8 +976,67 @@ public static class Driver
         TumbleSystem.SetSteered(lead?.Id);   // only this character may ever tumble (TumbleSystem)
         // WasdApi v2: who is steered and the push, for other mods; a combat mod's hold keeps our move / stop orders out of its fight
         bool apiHeld = WasdApi.Tick(lead?.Id, s_intent, lead is null ? Vector2.Zero : WorldDirection(session));
+        // on a PZA's Air Combat flak gun (the game may hold the gunner, so the last steered one counts): the Gun view aims and fires it, and no
+        // move, jump or tumble is sent while they man it
+        if (AirCombatLink.Tick(session, lead?.Id ?? s_controlled, ShowNotice))
+        {
+            // the frame's view finds its character by s_controlled (joint headless run 2026-12-04: without this the Gun view never drew,
+            // view.gun_frames 0, because the early return skipped Report)
+            if (lead is not null) Report(lead);
+            Counters.Add("skip.manning_gun");
+            return;
+        }
+        // in a vehicle of deseven's VehicleFramework (VehicleDrive, 2026-12-05): the driver steers it with W A S D / the stick by rationed move
+        // orders, a passenger sends nothing (a move order would put them out); no walk, jump or tumble of our own
+        if (lead is not null && VehicleDrive.Tick(session, lead, apiHeld ? Vector2.Zero : WorldDirection(session), apiHeld ? Vector3.Zero : SpaceSteer(session), ref s_jumpPressed))
+        {
+            s_jumpBuffered = false;
+            s_moving = null;   // the vehicle's stop is VehicleDrive's: StopIfMoving must not stop the driver again
+            ForgetStuck();
+            Report(lead);
+            if (Settings.CameraFollows && Access.GetFollow(Player) != lead.Id)
+            {
+                Access.SetFollow(Player, lead.Id);
+                Counters.Add("follow.set");
+            }
+            Counters.Add("skip.riding");
+            return;
+        }
         if (lead is null)
         {
+            // Mid-air tumble (e.g. bailed out of flight or fell off a cliff): Meitou marks the ragdoll Down, so Controlled() skips it,
+            // which previously dropped camera follow and locked out recovery. Keep camera follow on the falling player and allow Shift+T
+            // or jump (A / Shift+U) to snap straight back into Flight or pop the Glider mid-fall.
+            if (TumbleSystem.Tumbling is { } tid
+                && session.CurrentSnapshot.Characters.FirstOrDefault(c => c.Id == tid && c.Selected && c.IsPlayer && c.Body is not { Dead: true } and not { Unconscious: true }) is { } falling)
+            {
+                s_controlled = falling.Id;
+                TumbleSystem.SetSteered(falling.Id);
+                if (Settings.CameraFollows && Access.GetFollow(Player) != falling.Id)
+                {
+                    Access.SetFollow(Player, falling.Id);
+                    Counters.Add("follow.tumble_keep");
+                }
+                if (s_flightSent >= 0 && session.World.Tick - s_flightSent > GlideAskTicks) s_flightSent = -1;
+                if (s_glideSent >= 0 && session.World.Tick - s_glideSent > GlideAskTicks) s_glideSent = -1;
+                bool recoverFlight = (s_flightPressed || TestHook.TakeFlightToggle()) && FlightOn;
+                bool recoverJump = s_jumpPressed || TestHook.TakeJump();
+                var recoverAir = AirAction(FlightOn, GlideOn, inAir: true);
+                if ((recoverFlight || (recoverJump && recoverAir == AirPress.Fly)) && s_flightSent < 0)
+                {
+                    s_flightPressed = false;
+                    s_jumpPressed = false;
+                    s_jumpBuffered = false;
+                    AskFlight(session, falling, FlightAsk.Toggle);
+                }
+                else if (recoverJump && recoverAir == AirPress.Glide && s_glideSent < 0)
+                {
+                    s_jumpPressed = false;
+                    s_jumpBuffered = false;
+                    AskGlide(session, falling, JumpRules.Facing(falling.Yaw), false);
+                }
+                return;
+            }
             StopIfMoving(session, "no character");
             ForgetStuck();
             StickSpeed.Off(session);   // down, in a bed or a cage, or none selected: the stick's speed is put back
@@ -873,7 +1046,46 @@ public static class Driver
         Report(lead);
         if (s_followPressed) { s_followPressed = false; FollowMe(session); }
         MeasureSpeed(session, lead);
-        if (s_jumpPressed || TestHook.TakeJump())
+        if (FlightSystem.Flying(session.World, lead.Id))
+        {
+            Fly(session, lead);
+            return;
+        }
+        if (s_flightSent >= 0 && session.World.Tick - s_flightSent > GlideAskTicks) s_flightSent = -1;
+        if ((s_flightPressed || TestHook.TakeFlightToggle()) && FlightOn && s_flightSent < 0)
+        {
+            s_flightPressed = false;
+            s_jumpPressed = false;
+            s_jumpBuffered = false;
+            StopIfMoving(session, "flight");
+            AskFlight(session, lead, FlightAsk.Toggle);
+            return;
+        }
+        if (GlideSystem.Gliding(session.World, lead.Id))
+        {
+            Glide(session, lead);
+            return;
+        }
+        if (s_glideSent >= 0 && session.World.Tick - s_glideSent > GlideAskTicks) s_glideSent = -1;
+        bool jumpKey = s_jumpPressed || TestHook.TakeJump();
+        // the jump key again in the air with flight on: take off (FlightSystem's "pad double-A in air"; user 2026-11-29: "I am double tapping
+        // jump to test flying and it don't work": only Shift+T started it, a second press opened the glider and was refused low)
+        if (jumpKey && AirAction(FlightOn, GlideOn, InAir(session, lead)) == AirPress.Fly && s_flightSent < 0)
+        {
+            s_jumpPressed = false;
+            s_jumpBuffered = false;
+            Counters.Add("flight.double_jump");
+            AskFlight(session, lead, FlightAsk.Toggle);
+            return;
+        }
+        if (jumpKey && GlideOn && s_glideSent < 0 && JumpSystem.PlayingClip(session.World, lead.Id, session.World.Tick) is { } air && Airborne(air))
+        {
+            // the jump key in the air (Breath of the Wild's paraglider): GlideSystem opens it when there is air enough below or ahead
+            s_jumpPressed = false;
+            s_jumpBuffered = false;
+            AskGlide(session, lead, JumpRules.Facing(lead.Yaw), false);
+        }
+        else if (jumpKey)
         {
             s_jumpPressed = false;
             switch (JumpRules.Press(session.World.Tick, JumpSystem.ReadyAt(session.World, lead.Id), session.World.TickSeconds))
@@ -907,6 +1119,7 @@ public static class Driver
         // input step read 0 here, so the speed never changed). Only while the stick steers: W A S D keys keep the chosen speed.
         float push = s_padSteering && Pad.Last.Connected ? Math.Min(1, Pad.Last.Left.Length()) : 0;
         StickSpeed.Tick(session, lead, push);   // walk / jog / run by the stick's push
+        SpeedProbe.Tick(session, lead, s_intent != Vector2.Zero, s_lastGoal);   // what decides the speed (2026-12-05: "the HUD option doesnt change my speed")
 
         if (TestHook.Hold is not null) s_intent = new Vector2(0, 1);   // the headless test's held W (TestHook)
         if (apiHeld)
@@ -929,6 +1142,23 @@ public static class Driver
 
     static readonly WorldSwitch s_worlds = new();
 
+    /// <summary>The push in space for a vehicle in the air, made as WASD's own flight makes it (Fly): the camera-relative stick, the camera's pitch
+    /// (look up and push forward to climb), RT / LT on the pad.</summary>
+    static Vector3 SpaceSteer(WorldSession session)
+    {
+        float yaw = session.Camera.Strategy.Yaw - s_lookBack;
+        float pitch = Views.Current == View.Normal ? session.Camera.Strategy.Pitch - FlightRules.NormalCameraNeutralPitch : Views.Pitch;
+        float vertical = Pad.Last.Connected ? Pad.Last.RightTrigger - Pad.Last.LeftTrigger : 0f;
+        return FlightRules.SteerFromCamera(s_intent, yaw, pitch, vertical, invertPitch: Settings.FlightInvert == "On");
+    }
+
+    /// <summary>The camera's forward on the ground plane (unit length; a look back not counted): where a take-off with no push heads.</summary>
+    public static Vector2 CameraForward(WorldSession session)
+    {
+        float yaw = session.Camera.Strategy.Yaw - s_lookBack;
+        return new Vector2(-MathF.Sin(yaw), -MathF.Cos(yaw));
+    }
+
     /// <summary>The push on the ground plane, as Steer turns it (the camera's yaw, a look back not counted); length 0 to 1.</summary>
     static Vector2 WorldDirection(WorldSession session)
     {
@@ -947,8 +1177,13 @@ public static class Driver
         s_intent = default; s_orderTick = long.MinValue; s_moving = null; s_controlled = null; s_stickPush = 0; s_padSteering = false;
         s_takePressed = false; s_followPressed = false; s_followLeader = null; s_lookBack = 0;
         s_reattachedSeen = 0; s_tumbleAskedUntil = long.MinValue; s_waitSince = -1; s_waitLogged = 0;
-        s_jumpPressed = false; s_lipSince = -1; s_jumpBuffered = false;
+        s_jumpPressed = false; s_lipSince = -1; s_jumpBuffered = false; s_glideSent = -1; s_glideSteer = default; s_glideDive = false;
+        s_flightPressed = false; s_flightShiftHeld = false; s_flightSent = -1; s_flightSteer = default; s_flightBoost = false;
+        FlightVisual.Reset();
         StickSpeed.Forget();
+        SpeedProbe.Forget();
+        AirCombatLink.Off();
+        VehicleDrive.NewWorld();
         s_speed = 0; s_speedId = default; s_speedAt = default; s_speedTick = -1;
         s_lastWalkable = null; s_lastWalkableOf = default; s_aheadTries = 0;
         s_neckSent = null; s_neckTick = 0;
@@ -1061,8 +1296,185 @@ public static class Driver
         s_speed = JumpRules.SpeedReading(d, secs);   // a teleport reads 0, not a run
         (s_speedAt, s_speedTick) = (lead.Position, t);
     }
+    /// <summary>The glider is on: the Glider setting and the jump (its key and its pose).</summary>
+    public static bool GlideOn => Settings.Glider != "Off" && JumpOn;
+    /// <summary>The tick the last open was asked (-1: none waiting); a second ask waits GlideAskTicks for the first's answer.</summary>
+    static long s_glideSent = -1;
+    const long GlideAskTicks = 15;
+    /// <summary>The last steering sent to the glider (world X / Z), so a command goes only when it changes.</summary>
+    static Vector2 s_glideSteer;
+    static bool s_glideDive;
+
+    /// <summary>Whether <paramref name="clip"/> may open the glider: any jump or leap (GlideSystem reads the air itself), never a landing clip.</summary>
+    static bool Airborne(JumpClip clip) => clip is not (JumpClip.LandSoft or JumpClip.LandHard or JumpClip.None);
+
+    /// <summary>What a jump press in the air does.</summary>
+    public enum AirPress { None, Fly, Glide }
+
+    /// <summary>A jump tap in the air: opens the Glider when Glider is on (Flight uses Shift+T or Hold A so both coexist cleanly),
+    /// else takes off into Flight when only Flight is on, else nothing (pure: the check and fuzzer).</summary>
+    public static AirPress AirAction(bool flightOn, bool glideOn, bool inAir) =>
+        !inAir ? AirPress.None : glideOn ? AirPress.Glide : flightOn ? AirPress.Fly : AirPress.None;
+
+    static bool InAir(WorldSession session, CharacterSnapshot lead) =>
+        JumpSystem.PlayingClip(session.World, lead.Id, session.World.Tick) is { } clip && Airborne(clip);
+
+    static void AskGlide(WorldSession session, CharacterSnapshot lead, Vector2 dir, bool lip)
+    {
+        var world = session.World;
+        world.Commands.Enqueue(new GlideCommand(lead.Id, GlideAsk.Open, dir, lip) { Tick = world.Tick });
+        s_glideSent = world.Tick;
+        s_glideSteer = Vector2.Zero;
+        s_glideDive = false;
+        Counters.Add(lip ? "glide.asked_lip" : "glide.asked_air");
+    }
+
+    /// <summary>While gliding: the push (W A S D or the stick, turned by the camera as the walk is) goes to GlideSystem when it changes; no
+    /// move order, no jump. The jump key is ignored (no fold yet).</summary>
+    static void Glide(WorldSession session, CharacterSnapshot lead)
+    {
+        s_glideSent = -1;
+        // let go of the glider (user 2026-11-29: "you also cannot break out of the glider once it's initiated"): jump again or R3, as R3 bails
+        // out of flight; GlideSystem takes it once the glide is ReleaseGrace old (the press that opened it is not a let-go)
+        bool letGo = s_jumpPressed || TestHook.TakeJump() || TestHook.TakeGlideRelease() || Pad.WasPressed(PadButton.RightStick);
+        s_jumpPressed = false;
+        s_jumpBuffered = false;
+        if (letGo)
+        {
+            var w = session.World;
+            w.Commands.Enqueue(new GlideCommand(lead.Id, GlideAsk.Release, Vector2.Zero) { Tick = w.Tick });
+            Counters.Add("glide.release_asked");
+            return;
+        }
+        ForgetStuck();
+        var steer = Vector2.Zero;
+        if (TestHook.Hold is { } held) steer = held;
+        else if (s_intent != Vector2.Zero)
+        {
+            float yaw = session.Camera.Strategy.Yaw - s_lookBack;
+            var forward = new Vector2(-MathF.Sin(yaw), -MathF.Cos(yaw));
+            var right = new Vector2(MathF.Cos(yaw), -MathF.Sin(yaw));
+            steer = forward * s_intent.Y + right * s_intent.X;
+            if (steer.Length() > 1) steer = Vector2.Normalize(steer);
+        }
+        // the dive: the boost key held (Shift / L3, as in flight; user 2026-11-29: "the descent speed when gliding is so fucking slow")
+        bool dive = TestHook.GlideDive ?? (s_flightShiftHeld || Pad.Last.Connected && Pad.Last.Down(PadButton.LeftStick));
+        if (Vector2.DistanceSquared(steer, s_glideSteer) > 0.0025f || dive != s_glideDive)
+        {
+            var world = session.World;
+            world.Commands.Enqueue(new GlideCommand(lead.Id, GlideAsk.Steer, steer, Dive: dive) { Tick = world.Tick });
+            if (dive && !s_glideDive) Counters.Add("glide.dive_on");
+            (s_glideSteer, s_glideDive) = (steer, dive);
+            Counters.Add("glide.steer_sent");
+        }
+        if (Settings.CameraFollows && Access.GetFollow(Player!) != lead.Id) Access.SetFollow(Player!, lead.Id);
+    }
+
+    /// <summary>Controlled 3D flight is on.</summary>
+    public static bool FlightOn => Settings.Flight != "Off";
+    /// <summary>Whether the steered character is currently flying (used to suppress ground RT/LT/L3 actions and show flight prompts).</summary>
+    public static bool IsFlyingNow => Player is not null && s_controlled is { } id && FlightSystem.Flying(Access.Session(Player).World, id);
+    /// <summary>Whether the steered character is currently gliding.</summary>
+    public static bool IsGlidingNow => Player is not null && s_controlled is { } id && GlideSystem.Gliding(Access.Session(Player).World, id);
+    static bool s_flightPressed, s_flightShiftHeld, s_flightBoost, s_aHoldFired;
+    static long s_flightSent = -1, s_aHoldSince = -1;
+    static Vector3 s_flightSteer;
+
+    static void AskFlight(WorldSession session, CharacterSnapshot lead, FlightAsk ask)
+    {
+        var world = session.World;
+        world.Commands.Enqueue(new FlightCommand(lead.Id, ask) { Tick = world.Tick });
+        s_flightSent = world.Tick;
+        s_flightSteer = Vector3.Zero;
+        s_flightBoost = false;
+        Counters.Add("flight.asked." + ask.ToString().ToLowerInvariant());
+    }
+
+    /// <summary>While in controlled 3D flight: camera-relative 3D steering (camera yaw + pitch, pad RT/LT vertical override), boost (Shift or L3),
+    /// R3 bailout into ragdoll fall, and Shift+T toggle off. No ground steering or jump orders while flying.</summary>
+    static void Fly(WorldSession session, CharacterSnapshot lead)
+    {
+        s_flightSent = -1;
+        s_jumpBuffered = false;
+        ForgetStuck();
+
+        if (s_flightPressed || TestHook.TakeFlightToggle())
+        {
+            s_flightPressed = false;
+            s_jumpPressed = false;
+            AskFlight(session, lead, FlightAsk.Toggle);
+            return;
+        }
+        // Seamless Flight -> Glider transition on tap A / Shift+U when Glider is on
+        if ((s_jumpPressed || TestHook.TakeJump()) && GlideOn && s_glideSent < 0)
+        {
+            s_jumpPressed = false;
+            AskGlide(session, lead, JumpRules.Facing(lead.Yaw), false);
+            return;
+        }
+        s_jumpPressed = false;
+        if (Pad.WasPressed(PadButton.RightStick) || TestHook.TakeFlightBail())
+        {
+            AskFlight(session, lead, FlightAsk.Bail);
+            return;
+        }
+
+        Vector3 steer;
+        bool boost;
+        if (TestHook.FlightSteer is { } forced)
+        {
+            steer = FlightRules.Push(forced);
+            boost = TestHook.FlightBoost;
+        }
+        else
+        {
+            float yaw = session.Camera.Strategy.Yaw - s_lookBack;
+            float pitch = Views.Current == View.Normal
+                ? session.Camera.Strategy.Pitch - FlightRules.NormalCameraNeutralPitch
+                : Views.Pitch;
+            float vertical = Pad.Last.Connected ? Pad.Last.RightTrigger - Pad.Last.LeftTrigger : 0f;
+            steer = FlightRules.SteerFromCamera(s_intent, yaw, pitch, vertical, invertPitch: Settings.FlightInvert == "On");
+            boost = s_flightShiftHeld || (Pad.Last.Connected && Pad.Last.Down(PadButton.LeftStick));
+        }
+
+        if (Vector3.DistanceSquared(steer, s_flightSteer) > 0.0025f || boost != s_flightBoost)
+        {
+            var world = session.World;
+            world.Commands.Enqueue(new FlightCommand(lead.Id, FlightAsk.Steer, steer, boost) { Tick = world.Tick });
+            s_flightSteer = steer;
+            s_flightBoost = boost;
+            Counters.Add("flight.steer_sent");
+        }
+        if (Settings.CameraFollows && Access.GetFollow(Player!) != lead.Id) Access.SetFollow(Player!, lead.Id);
+    }
+
     /// <summary>The jump is on: the Jump setting, and this Meitou can play it (JumpSystem.Registered).</summary>
     public static bool JumpOn => Settings.Jump != "Off" && JumpSystem.Registered;
+
+    /// <summary>The jump key's letter and whether Ctrl goes with Shift: "Ctrl+Shift+U", or Shift+I for anything else (the default). Pure.</summary>
+    public static (Key Letter, bool Ctrl) JumpChord(string? setting) => setting switch
+    {
+        "Ctrl+Shift+U" => (Key.U, true),
+        "Shift+I" => (Key.I, false),
+        _ => (Key.Space, false),
+    };
+
+    /// <summary>
+    /// Whether this tick's Pause press is dropped: Shift+Space is the jump key, WASD and the jump are on, nothing types, Shift (no Ctrl / Alt) is
+    /// held and Space went down. Plain Space, or Shift+Space with WASD or the jump off, still pauses. Pure: the check.
+    /// </summary>
+    public static bool SwallowPause(bool on, bool jumpOn, bool editing, bool shift, bool ctrl, bool alt, bool spacePressed, string? jumpKey) =>
+        on && jumpOn && !editing && shift && !ctrl && !alt && spacePressed && JumpChord(jumpKey) == (Key.Space, false);
+
+    /// <summary>The jump key as the texts name it.</summary>
+    public static string JumpKeyName
+    {
+        get
+        {
+            var (letter, ctrl) = JumpChord(Settings?.JumpKey);
+            return (ctrl ? "Ctrl+Shift+" : "Shift+") + letter;
+        }
+    }
     /// <summary>How far ahead and behind the jump reads the slope, world units (1 m).</summary>
     const float JumpSlopeReach = 10f;
 
@@ -1090,6 +1502,20 @@ public static class Driver
             float? h1 = surface(new Vector3(ahead.X, probe, ahead.Z));
             float? h0 = surface(new Vector3(behind.X, probe, behind.Z));
             slope = h0 is { } a && h1 is { } b ? JumpRules.SlopeDegrees(a, b, 2 * JumpSlopeReach) : 0;   // no reading: the open ground of the world
+            if (GlideOn)
+            {
+                // the glider at a lip: a drop of GlideRules.OpenAir or more within the leap's reach ahead (any Ledges setting: Stop keeps the
+                // walker 75 cm short, still within reach); GlideSystem checks the air again and decides. Pushed or not (headless run 2026-11-23: a jump
+                // standing at the lip is refused by the slope rule, the ground 1 m ahead being the cliff's foot, so it never reached the air)
+                var gwalk = world.Walkability;
+                PlanTarget(p, facing, LedgeRules.LeapReach, surface, 0, out _, out bool gd, out _, out float gdepth, q => gwalk.GroundHeight(q.X, q.Z, q.Y));
+                if (gd && float.IsFinite(gdepth) && gdepth >= GlideRules.OpenAir)
+                {
+                    StopIfMoving(session, "glide");
+                    AskGlide(session, lead, facing, true);
+                    return;
+                }
+            }
             if (pushed && Settings.Ledges == "Fall" && LedgePatch.Installed)
             {
                 // the leap: a drop of 1.5 m or more within 2.5 m ahead (the cliff test as Steer's, margin 0) tumbles instead of a clip
@@ -1249,7 +1675,7 @@ public static class Driver
         if (Settings.Ledges == "Fall" && !LedgePatch.Installed) Counters.Add("ledge.fall_unavailable");
         var walk = world.Walkability;
         var target = PlanStep(lead.Position, dir, reach, Access.SurfaceBelow(Player!), fall ? 0 : DropMargin, out string how, out bool dropped, out var lip,
-            out float depth, fall ? p => walk.GroundHeight(p.X, p.Z, p.Y) : null);
+            out float depth, fall ? p => walk.GroundHeight(p.X, p.Z, p.Y) : null, p => OpenWater(walk.GroundHeight(p.X, p.Z, p.Y), p.Y));
         Counters.Add("surface." + how);
         if (Reattached != s_reattachedSeen) { s_reattachedSeen = Reattached; Counters.Add("surface.reattached"); }
         if (fall && dropped && depth < LedgeRules.MinFall) Counters.Add("ledge.small_drop");   // a stair's steep bit, a curb: as Stop
@@ -1283,6 +1709,7 @@ public static class Driver
         world.Commands.Enqueue(new MoveOrder([lead.Id], target) { Tick = world.Tick });
         s_orderTick = world.Tick;
         s_moving = lead.Id;
+        s_lastGoal = target;
         Counters.Add("order.move");
     }
 
@@ -1307,6 +1734,33 @@ public static class Driver
     public const float StairDropPerSample = 7.5f;
     /// <summary>The least fall of the sample before (10 cm over 25 cm) that counts as going down a stair.</summary>
     public const float StairDescent = 1f;
+    /// <summary>
+    /// 0.11.3 (user 2026-11-28, the Swamp: "using game pad to move in the Swamp feels VERY difficult at times"; headless at Shark on 0.24.0:
+    /// 12 of 88 stick pushes on dry ground moved under 0.5 m/s, surface.edge in the hundreds): a step down less deep than this, onto ground
+    /// right below it, is walked like a stair (banks, mud dips, dock steps; a right click walks them too). It is LedgeRules.MinFall, the
+    /// least fall that tumbles: a drop the walker cannot fall from is no ledge. Deeper drops still stop the walker (Ledges: Stop) or tumble
+    /// it (Fall). Replaces 0.10.1's "a 0.75 m curb still stops the walker".
+    /// </summary>
+    public const float StepDownMax = LedgeRules.MinFall;
+
+    /// <summary>The water level (Meitou.Data.World.WorldWater.Height) and the depth from which a sample with no navmesh is open water to swim
+    /// into (Meitou's waist-deep depth, Speed.WaistWaterDepth: 0.6 m).</summary>
+    public const float WaterLevel = global::Meitou.Data.World.WorldWater.Height, OpenWaterDepth = 6f;
+
+    /// <summary>A sample with no navmesh is open water to swim into: the ground there (the terrain: no walkable mesh) at least OpenWaterDepth
+    /// under the water level, and the walker less than a fall (StepDownMax) above the water's surface (a high bank over a lake still stops).</summary>
+    public static bool OpenWater(float groundY, float walkerY) =>
+        float.IsFinite(groundY) && float.IsFinite(walkerY) && groundY <= WaterLevel - OpenWaterDepth && walkerY - WaterLevel < StepDownMax;
+
+    /// <summary>
+    /// A fall between two samples (world units) that is walked down rather than stopped at: over a sample's rise and under StepDownMax, the
+    /// only one in the step (<paramref name="already"/>), from level ground (the sample before fell at most a sample's rise:
+    /// <paramref name="fellBefore"/>), and the step's whole descent so far plus this fall under StepDownMax (<paramref name="descended"/>). A
+    /// steep slope or a cliff sampled as many small falls is never walked down this way.
+    /// </summary>
+    public static bool StepDown(float fall, float fellBefore, float descended, bool already) =>
+        !already && float.IsFinite(fall) && float.IsFinite(fellBefore) && float.IsFinite(descended)
+        && fall > MaxRisePerSample && fall < StepDownMax && fellBefore <= MaxRisePerSample && descended + fall < StepDownMax;
     /// <summary>The angles (degrees, each side) a blocked step tries next, in order (0.10.1: slide along walls, columns and corners).</summary>
     public static readonly float[] SlideAngles = [20f, 40f];
     /// <summary>A step blocked closer than this share of its reach tries the slide angles.</summary>
@@ -1391,11 +1845,11 @@ public static class Driver
     /// <summary>PlanStep, also with the depth of the drop (world units from the last walkable height to the first surface past it; 0 without a
     /// drop): Ledges on Fall tumbles only past LedgeRules.MinFall.</summary>
     public static Vector3 PlanStep(Vector3 start, Vector2 dir, float reach, Func<Vector3, float?>? surface, float margin, out string how,
-        out bool dropped, out Vector3? lip, out float depth, Func<Vector3, float>? ground = null)
+        out bool dropped, out Vector3? lip, out float depth, Func<Vector3, float>? ground = null, Func<Vector3, bool>? water = null)
     {
-        var straight = PlanTarget(start, dir, reach, surface, margin, out how, out bool drop, out lip, out depth, ground);
+        var straight = PlanTarget(start, dir, reach, surface, margin, out how, out bool drop, out lip, out depth, ground, water);
         dropped = drop;
-        if (surface is null || drop || how is "flat" or "climb" or "no_surface") return straight;
+        if (surface is null || drop || how is "flat" or "climb" or "no_surface" or "water") return straight;
         float got = how == "edge" ? 0 : Flat(straight - start);
         if (got >= reach * SlideIfShorterThan) return straight;
 
@@ -1407,7 +1861,7 @@ public static class Driver
             {
                 float a = side * deg * MathF.PI / 180f, c = MathF.Cos(a), sn = MathF.Sin(a);
                 var turned = new Vector2(dir.X * c - dir.Y * sn, dir.X * sn + dir.Y * c);
-                var p = PlanTarget(start, turned, reach, surface, margin, out string h, out bool d, out _);
+                var p = PlanTarget(start, turned, reach, surface, margin, out string h, out bool d, out _, out _, null, water);
                 if (h is "edge" or "no_surface") continue;
                 float g = Flat(p - start);
                 if (g > bestGot + SampleStep) { best = p; bestGot = g; }
@@ -1432,7 +1886,7 @@ public static class Driver
     /// <summary>PlanTarget, also with the drop's depth (see PlanStep). <paramref name="ground"/> (with Ledges on Fall): the world's ground at a
     /// point near its height (IWalkability.GroundHeight: the walkable height, else the terrain), for cliffs the navmesh does not cross.</summary>
     public static Vector3 PlanTarget(Vector3 start, Vector2 dir, float reach, Func<Vector3, float?>? surface, float margin, out string how,
-        out bool dropped, out Vector3? lip, out float depth, Func<Vector3, float>? ground = null)
+        out bool dropped, out Vector3? lip, out float depth, Func<Vector3, float>? ground = null, Func<Vector3, bool>? water = null)
     {
         dropped = false;
         lip = null;
@@ -1460,6 +1914,7 @@ public static class Driver
         Vector3? last = null;
         var walked = new List<Vector3>();
         bool drop = false;
+        bool steppedDown = false;
         how = "flat";
         // how far the surface fell into the last sample; for the first, the sample behind the walker (already on the way down a stair)
         var behind = start - new Vector3(dir.X, 0, dir.Y) * SampleStep;
@@ -1469,6 +1924,18 @@ public static class Driver
             var q = start + new Vector3(dir.X, 0, dir.Y) * d;
             if (surface(new Vector3(q.X, y + MaxStepUpPerSample, q.Z)) is not { } h)
             {
+                // 0.11.3 (the Swamp): Meitou's navmesh has no polygons over deep water, so from a bank every sample out over a pond had no
+                // surface and the step stopped as at a wall (a right click swims in). Open water at least waist deep, entered from less than
+                // a fall above its surface, is swum into: the sample counts at the walker's height.
+                if (water is not null && water(new Vector3(q.X, y, q.Z)))
+                {
+                    Counters.Add("step.into_water");
+                    how = "water";
+                    fell = 0;
+                    last = new Vector3(q.X, y, q.Z);
+                    walked.Add(last.Value);
+                    continue;
+                }
                 // Going down a stair, one sample with no surface and lower ground right after it (the strip between a stair's mesh and the
                 // ground's): stepped over. A wall's gap (the wall plus the walker's radius on both sides) is wider than one sample.
                 var q2 = start + new Vector3(dir.X, 0, dir.Y) * (d + SampleStep);
@@ -1498,7 +1965,13 @@ public static class Driver
             }
 
             bool stairDown = y - h > MaxRisePerSample && y - h <= StairDropPerSample && fell >= StairDescent;
-            if (h - y > MaxStepUpPerSample || (y - h > MaxRisePerSample && !stairDown))
+            bool stepDown = !stairDown && StepDown(y - h, fell, start.Y - y, steppedDown);
+            if (stepDown)
+            {
+                steppedDown = true;
+                Counters.Add("step.step_down");
+            }
+            if (h - y > MaxStepUpPerSample || (y - h > MaxRisePerSample && !stairDown && !stepDown))
             {
                 how = "stopped";
                 drop = h < y;
@@ -1507,7 +1980,7 @@ public static class Driver
             }
             if (stairDown) Counters.Add("step.stair_drop");
 
-            fell = y - h;
+            fell = stepDown ? 0 : y - h;   // a step down is no stair: the next fall over a sample's rise stops (a cliff of small falls)
             y = h;
             last = new Vector3(q.X, h, q.Z);
             walked.Add(last.Value);
@@ -1535,6 +2008,7 @@ public static class Driver
             }
 
             how = "edge";
+            Counters.Add(drop ? "edge.cause.drop" : "edge.cause.wall");
             return start;
         }
         if (how == "flat" && MathF.Abs(aim.Y - start.Y) > 5) how = "climb";

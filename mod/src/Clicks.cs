@@ -40,6 +40,16 @@ public static class Clicks
     {
         if (!s_leftUp) return true;
 
+        if (Views.Current == View.Gun)
+        {
+            // on a flak gun the left button fires (AirCombatLink): it never selects or inspects. The click itself fires (2026-12-06, the user in
+            // game: "left-clicking fires nothing"; log click.left_gun_fire=10, no gun.fire): with the mouse look off the input step never saw
+            // the button held, so swallowing the click alone fired nothing
+            Counters.Add("click.left_gun_fire");
+            AirCombatLink.Clicked();
+            return false;
+        }
+
         if (ids.Count == 0)
         {
             Counters.Add("click.left_ground_kept");

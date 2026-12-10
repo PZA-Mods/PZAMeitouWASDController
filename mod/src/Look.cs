@@ -80,6 +80,7 @@ public static class Look
     public static bool WindowOpen(object player)
     {
         if (Driver.FrontendNow) return true;   // the title menu and its screens: A and B as in a window (Driver.FrontendPad)
+        if (CatsLink.Picking) return true;   // PZA's CATS's picking: the plaques are clicked with the pointer (CatsLink)
         foreach (var s in Access.OpenScreens(player)) if (IsCursorWindow(s)) return true;
         return Access.SettingsPanelOpen();   // Meitou's settings panel (0.10.1): the pointer, A and B as in a window
     }

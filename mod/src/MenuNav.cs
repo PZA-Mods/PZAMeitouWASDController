@@ -147,8 +147,26 @@ public static class MenuNav
         }
         if (TookA && !pad.Down(PadButton.South)) TookA = false;
         if (pad.Right.Length() > 0.3f) s_windowFocus = false;
-        var step = Of(Pad.WasPressed(PadButton.DPadUp), Pad.WasPressed(PadButton.DPadDown), Pad.WasPressed(PadButton.DPadLeft),
-            Pad.WasPressed(PadButton.DPadRight), NavStep.None);
+        // PZA's Minigames' table first (MinigamesLink): a press it uses (the arm-wrestling bout's prompts, PUSH, BRACE, HOLD PUSH) is not walked
+        bool up = Pad.WasPressed(PadButton.DPadUp), down = Pad.WasPressed(PadButton.DPadDown);
+        bool left = Pad.WasPressed(PadButton.DPadLeft), right = Pad.WasPressed(PadButton.DPadRight), south = Pad.WasPressed(PadButton.South);
+        if (MinigamesLink.Handles(top))
+        {
+            bool Took(bool pressed, string input)
+            {
+                if (!pressed || !MinigamesLink.Pad(input)) return false;
+                Counters.Add("menu_nav.minigame_" + input);
+                return true;
+            }
+            if (Took(up, "up")) up = false;
+            if (Took(down, "down")) down = false;
+            if (Took(left, "left")) left = false;
+            if (Took(right, "right")) right = false;
+            if (Took(south, "a")) { south = false; TookA = true; }   // no pointer click under it
+            Took(Pad.WasPressed(PadButton.West), "x");
+            Took(Pad.WasPressed(PadButton.North), "y");
+        }
+        var step = Of(up, down, left, right, NavStep.None);
         bool used = step != NavStep.None;
         if (used)
         {
@@ -157,7 +175,7 @@ public static class MenuNav
                 || MenuAccess.FocusNext(player, backwards: step is NavStep.Up or NavStep.Left);
             Counters.Add(moved ? "menu_nav.window_step" : "menu_nav.window_step_nothing");
         }
-        if (Pad.WasPressed(PadButton.South) && s_windowFocus && MenuAccess.ActivateFocused(player))
+        if (south && s_windowFocus && MenuAccess.ActivateFocused(player))
         {
             TookA = true;
             Counters.Add("menu_nav.window_press");

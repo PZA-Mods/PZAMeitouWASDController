@@ -18,6 +18,8 @@
 //   Blind spot       a lens set by someone else to exactly ours looks like ours (fuzz seed 361952058: the view at 50, leaving the dev free
 //                    camera resets the lens to 50, then the view hands back the 40 it had read). Harmless in play: in the views nothing but
 //                    Meitou's default (50 up to 0.26, 45 from 0.27) is the game's lens (PZA's Camera stands down).
+//   Flight kick      in the normal view, flying fast widens the GAME's own lens by the kick (FrameKick): Meitou 0.27 went back to the
+//                    original 45 degrees, and a kick over a fixed 50 jumped 5 degrees wider the moment it started.
 using Meitou.Game.Rendering.Frame;
 
 namespace PZA.WASDControl.Meitou;
@@ -45,7 +47,21 @@ public static class ViewLens
     public static float Ours => s_ours;
 
     /// <summary>Once a frame while a view places the camera: the lens from that view's setting (degrees; FieldOfView is the vertical angle).</summary>
-    public static void Frame(WorldCamera cam, double degrees)
+    public static void Frame(WorldCamera cam, double degrees) => Write(cam, _ => Lens(degrees));
+
+    /// <summary>Once a frame in the normal view while flight widens it: the game's own lens plus <paramref name="kickDeg"/> degrees.</summary>
+    public static void FrameKick(WorldCamera cam, double kickDeg) => Write(cam, game => KickLens(game, kickDeg));
+
+    /// <summary>The game's lens <paramref name="gameRad"/> (radians; Meitou's 50 degrees when it is not a usable number) widened by
+    /// <paramref name="kickDeg"/> degrees (none when not a number), kept inside the slider's range. Radians.</summary>
+    public static float KickLens(float gameRad, double kickDeg)
+    {
+        double game = float.IsFinite(gameRad) && gameRad > 0 ? gameRad * 180 / Math.PI : DefaultDeg;
+        double kick = double.IsFinite(kickDeg) ? Math.Max(0, kickDeg) : 0;
+        return (float)(Math.Clamp(game + kick, MinDeg, MaxDeg) * Math.PI / 180);
+    }
+
+    static void Write(WorldCamera cam, Func<float, float> lensFromGame)
     {
         s_cam = cam;
         if (!Holding && s_settle++ < SettleFrames)
@@ -57,7 +73,7 @@ public static class ViewLens
         bool first = !Holding;
         if (s_yielded) s_yielded = false;   // back from a Kit shot: what is on the camera is the shot's lens, not the game's
         else if (first || cam.FieldOfView != s_ours) s_game = cam.FieldOfView;
-        float lens = Lens(degrees);
+        float lens = lensFromGame(s_game);
         cam.FieldOfView = lens;
         s_ours = lens;
         Counters.Add("lens.frames");

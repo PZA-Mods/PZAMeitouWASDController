@@ -391,6 +391,8 @@ public static class Access
     public static object? ScenarioHost(object scenario) => s_lastHost = s_scenarioHost.GetValue(scenario);
 
     static object? s_lastHost;
+    /// <summary>The GameHost last seen (TestHook's pose read-out).</summary>
+    internal static object? LastHost => s_lastHost;
     static FieldInfo? s_loopHost, s_hostPlayer;
 
     /// <summary>

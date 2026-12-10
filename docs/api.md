@@ -24,7 +24,7 @@
 | `bool HoldSteering(string caller, int ticks = 30)` | WASD sends **no move and no stop order** for the steered character for the next `ticks` world ticks (1 to 600; 30 is about a second at speed 1). Call it again every tick to keep the hold. A hold that is not renewed ends by itself, so if your mod stops calling it (turned off, crashed), the player is never stuck. No stop is sent when the hold starts, because a stop ends a Meitou fight. Holds end on a new world and when WASD is turned off. Returns true when the hold is taken (false while WASD is off) |
 | `bool ReleaseSteering(string caller)` | Ends your hold now. True when you had one |
 | `bool SteeringHeld` | Some mod holds the steering now |
-| `string[] Keys` | WASD's keys now, as `"name=key"`: `toggle=V`, `shoulder=Z`, `first=N`, `take=G`, `jump=Shift+U`, `move=W,A,S,D`. The player can rebind them; read this list rather than assuming the defaults |
+| `string[] Keys` | WASD's keys now, as `"name=key"`: `toggle=V`, `shoulder=Z`, `first=N`, `take=G`, `jump=Shift+Space` (or `jump=Shift+I` / `jump=Ctrl+Shift+U`, the player's choice), `move=W,A,S,D`. The player can rebind them; read this list rather than assuming the defaults |
 
 **A fight, the WASD way.** While the steered character fights:
 1. Call `HoldSteering("your.mod.id")` every tick. Meitou's `CombatSystem` ends a fight on any move order or stop command, and WASD's steering sends both. The hold replaces a patch on `CommandQueue.TakeDue`.
@@ -33,7 +33,23 @@
 
 When the fight ends, call `ReleaseSteering` (or just stop calling `HoldSteering`) and WASD steers again.
 
-**Keys and the pad.** WASD's layout is fixed; other mods adapt to it. Before you bind a key, check `Keys`. Shift + a letter belongs to WASD where it is listed (the jump is Shift+U). The pad layout is in `docs/controller-layout.png`: every pad button is in use, so a combat mod should read the pad through `Intent`, not take buttons for itself.
+**Keys and the pad.** WASD's layout is fixed; other mods adapt to it. Before you bind a key, check `Keys`. Shift + a letter belongs to WASD where it is listed (the jump is Shift+Space, Shift+I or Ctrl+Shift+U, a setting; Shift+U is PZA's Supply Lines'). The pad layout is in `docs/controller-layout.png`: every pad button is in use, so a combat mod should read the pad through `Intent`, not take buttons for itself.
+
+## Version 3 (0.12.0): flight state for cloth and effects
+
+Flight is a test feature (Settings > Mods > Flight). Only one character flies at a time: the steered one.
+
+| Member | What it is |
+|---|---|
+| `bool Flight(CharacterId id, out string mode, out float speedMps, out float pitchRad)` | True while `id` is in controlled flight. `mode` is `"Hover"`, `"Cruise"` or `"Dive"`; `speedMps` is the flight speed in m/s; `pitchRad` is the body's lean in radians: 0 upright in a hover, positive leaning forward (nose down, up to 1.40), below 0 on a steep climb (to -1.35 at most). While `id` glides under the glider it also returns true, with `mode` `"Glide"`, `speedMps` the glide speed (sink included) and `pitchRad` 0; a caller that doesn't know `"Glide"` can treat it like any unknown mode. For any other character, or while nobody flies or glides or WASD is off, it returns false with `"None"`, 0, 0. No allocation: fine to call every cloth tick for every wearer |
+| `CharacterId? Flyer` | The character flying now, or null |
+| `bool Flying` | Someone flies now (flight only, not the glider) |
+| `string FlightModeName` | `"Hover"`, `"Cruise"`, `"Dive"`, or `"None"` |
+| `float FlightSpeed` | Flight speed in world units per second (10 units = 1 m) |
+| `Vector3 FlightVelocity` | The flight velocity in world units per second. The character's own velocity reads 0 while it flies, so use this one for wind |
+| `Vector3 FlightAttitude` | Yaw, pitch and roll in radians (X, Y, Z) |
+
+The flight state updates once per drawn frame.
 
 ## Example (reflection, no reference to our DLL)
 

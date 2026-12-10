@@ -48,21 +48,36 @@ public static class OrdersDial
         Weapon(WeaponPick.Fists),
     ];
 
-    public static readonly Dial Dial = new("orders", [PadButton.LeftBumper, PadButton.RightBumper], "orders.title", [StancePage, TaskPage, WeaponPage],
-        ["orders.stances", "orders.tasks", "orders.weapons"]);
+    /// <summary>
+    /// Vehicles page (2026-12-05, deseven's VehicleFramework through VehicleDrive): BOARD the nearest vehicle with a free seat, LEAVE it, HOVER /
+    /// LAND an air vehicle you drive; each dimmed when it cannot apply (the same asks as Shift+Enter and the jump key).
+    /// </summary>
+    public static readonly Slice[] VehiclePage =
+    [
+        new("vehicle.board", _ => VehicleDrive.BoardOrLeavePressed = true, Available: _ => VehicleDrive.CanBoard && !VehicleDrive.Riding),
+        new("vehicle.leave", _ => VehicleDrive.BoardOrLeavePressed = true, Available: _ => VehicleDrive.Riding),
+        new("vehicle.flight", _ => VehicleDrive.FlightModePressed = true, Available: _ => VehicleDrive.Riding && VehicleDrive.Role == RideRole.Driver && VehicleDrive.InAir),
+    ];
+
+    public static readonly Dial Dial = new("orders", [PadButton.LeftBumper, PadButton.RightBumper], "orders.title", [StancePage, TaskPage, WeaponPage, VehiclePage],
+        ["orders.stances", "orders.tasks", "orders.weapons", "orders.vehicle"]);
 
     static Slice Weapon(WeaponPick pick) => new("weapon." + pick.ToString().ToLowerInvariant(), p => PickWeapon(p, pick),
         Available: pick == WeaponPick.Hip ? p => Fighter(p)?.HipWeapon is not null : null,
         State: p => Me(p) is { } me ? WeaponChoiceSystem.Of(me.Id) == pick : null,
         Expect: _ => p => Me(p) is not { } me || WeaponChoiceSystem.Of(me.Id) == pick);
 
-    static void PickWeapon(object player, WeaponPick pick)
+    /// <summary>Sets the steered character's weapon choice (the dial's Weapons page and the window's Weapon row).</summary>
+    public static void PickWeapon(object player, WeaponPick pick)
     {
         if (Me(player) is not { } me) return;
         var world = Access.Session(player).World;
         world.Commands.Enqueue(new WeaponPickCommand(me.Id, pick) { Tick = world.Tick });
         Counters.Add("weapon.asked");
     }
+
+    /// <summary>Whether the steered character has a hip weapon (HIP can be picked).</summary>
+    public static bool HasHipWeapon(object player) => Fighter(player)?.HipWeapon is not null;
 
     /// <summary>The controlled character's Fighter (its back and hip weapons), or null.</summary>
     static global::Meitou.Simulation.Combat.Fighter? Fighter(object player)

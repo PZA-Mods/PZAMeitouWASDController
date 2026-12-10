@@ -37,7 +37,7 @@ public static class Patches
             h.Patch(Access.ContextMenuRelease, prefix: Hook(nameof(MenuReleasePrefix)));
             lines.Add("patched ContextMenuWindow.ContextMenuRelease prefix");
             h.Patch(Access.HotkeyKey, prefix: Hook(nameof(HotkeyKeyPrefix)));
-            lines.Add("patched GameHotkeys.Key prefix (Shift+F stays Follow Me)");
+            lines.Add("patched GameHotkeys.Key prefix (Shift+F stays Follow Me, Shift+T stays the flight toggle, Shift+I the jump when it is the jump key)");
         }
         catch
         {
@@ -183,13 +183,26 @@ public static class Patches
         }
     }
 
-    /// <summary>Skip Meitou's FocusCharacter (F) when Shift+F is pressed while WASD is on and not in Free Camera.</summary>
+    /// <summary>
+    /// The game's own hotkey for a Shift+letter WASD uses is not run (Meitou's hotkeys ignore Shift): Shift+F (Follow Me, not FocusCharacter)
+    /// while WASD is on and not in Free Camera; Shift+T (the flight toggle, not the Tech screen: user 2026-11-29, "T opens the damn tech menu
+    /// and ignores the whole fact we have Shift pressed") while WASD is on and flight is on; Shift+I while it is the jump key (2026-12-10). Pure: the check and the fuzzer.
+    /// </summary>
+    public static bool SwallowGameHotkey(bool on, bool shift, Key key, bool freeCamera, bool flightOn, bool jumpOnShiftI = false) =>
+        on && shift && (key == Key.F && !freeCamera || key == Key.T && flightOn || key == Key.I && jumpOnShiftI);
+
+    /// <summary>Skip Meitou's hotkey for a Shift+letter WASD uses (SwallowGameHotkey).</summary>
     static bool HotkeyKeyPrefix(Key key, bool shift)
     {
         try
         {
-            if (Driver.On && shift && key == Key.F && (Driver.Player is null || !Access.Session(Driver.Player).Camera.IsFree))
+            bool free = Driver.Player is not null && Access.Session(Driver.Player).Camera.IsFree;
+            bool jumpI = Driver.JumpOn && Driver.JumpChord(Driver.Settings.JumpKey) == (Key.I, false);   // Shift+I jumps, not the inventory
+            if (SwallowGameHotkey(Driver.On, shift, key, free, Driver.FlightOn, jumpI))
+            {
+                Counters.Add("hotkey.swallowed." + key);
                 return false;
+            }
             return true;
         }
         catch (Exception e)

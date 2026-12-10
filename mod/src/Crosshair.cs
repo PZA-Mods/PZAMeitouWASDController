@@ -41,8 +41,13 @@ public static class Crosshair
             float s = Math.Max(1, height / 1080f);
             var rects = Arms(mouse, s);
             s_flush!.Invoke(overlay, [width, height, null, pass]);
+            // on a flak gun (AirCombatLink): the hit chance's colour, and a bar under the crosshair that shrinks as the gun reloads
+            bool gun = AirCombatLink.GunActive;
+            var ink = gun ? GunRules.Tint(Ink, AirCombatLink.HitChance) : Ink;
+            if (gun && ReloadBar(mouse, s, AirCombatLink.Reload) is { } bar) rects = [.. rects, bar];
             foreach (var r in rects) Rect(overlay, Grow(r, s), Edge);
-            foreach (var r in rects) Rect(overlay, r, Ink);
+            foreach (var r in rects) Rect(overlay, r, ink);
+            if (gun) Counters.Add("look.crosshair_gun");
             s_flush.Invoke(overlay, [width, height, null, pass]);
             Counters.Add("look.crosshair");
             return false;
@@ -66,6 +71,14 @@ public static class Crosshair
             new(x - half, y - gap - len, x + half, y - gap),
             new(x - half, y + gap, x + half, y + gap + len),
         ];
+    }
+
+    /// <summary>The reload bar under the crosshair (null when ready): 20 px wide at 1080p when just fired, shrinking to nothing as the gun reloads.</summary>
+    public static Vector4? ReloadBar(Vector2 c, float s, float reload)
+    {
+        if (!float.IsFinite(reload) || reload <= 0.01f) return null;
+        float w = 10 * s * Math.Min(reload, 1), y = MathF.Round(c.Y) + 14 * s, x = MathF.Round(c.X);
+        return new(x - w, y, x + w, y + 2 * s);
     }
 
     static Vector4 Grow(Vector4 r, float by) => new(r.X - by, r.Y - by, r.Z + by, r.W + by);

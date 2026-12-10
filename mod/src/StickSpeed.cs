@@ -172,12 +172,18 @@ public static class StickSpeed
         return null;
     }
 
+    static long s_sentAt = long.MinValue / 2;
+
+    /// <summary>Whether the stick sent a speed change in the last few ticks (the speed probe's "changed by").</summary>
+    public static bool SentLately(long tick) => tick - s_sentAt <= Settle;
+
     static void Flush(WorldSession session)
     {
         foreach (var c in s_sends)
         {
             int step = Step(c.From, c.To);
             if (step != 0) session.World.Commands.Enqueue(new RunSpeedCommand(Targets(c.Id, c.To), step) { Tick = session.World.Tick });
+            if (step != 0) s_sentAt = session.World.Tick;
         }
         foreach (var name in s_counters) Counters.Add(name);
         s_sends.Clear();

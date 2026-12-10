@@ -11,6 +11,8 @@ public enum View
     Normal,
     Shoulder,
     First,
+    /// <summary>Behind a PZA's Air Combat flak gun the steered character mans (AirCombatLink, 2026-12-04).</summary>
+    Gun,
 }
 
 /// <summary>What the input asks of the views this control tick.</summary>
@@ -44,6 +46,24 @@ public static class Views
     /// at least with how forward/back the eyes start"; screenshot: from 1.5 the eye sat inside the shoulder and arm): back to the original 2.</summary>
     public const float FaceAhead = 2, FirstBoom = 1;
     /// <summary>
+    /// First person at a full run (user 2026-11-30: "when you run full speed the arms are constantly ... in front of you, and they kinda like...
+    /// make it hard to see"; the pick "A: raise eye at run"): the eye rises RunLift (9 cm) and moves RunAhead (3 cm) further out, above the hands'
+    /// arc, only in the full-run gait (Meitou's SpeedMode.Free) and looking roughly ahead; walking, jogging and looking down keep the 0.11.0 spot
+    /// (the gear view looking down). Keyed to the gait, not a speed: a full run is 7.1 m/s for a fresh character (headless 2026-11-30) and 10.6
+    /// m/s for the user's. The share grows from RunFrom to RunFull (world units/s, so a standing start eases in) and fades out as the look goes
+    /// from LookAhead down to LookDown (the look's vertical component). Setting "First-person run view": Clear / As is.
+    /// </summary>
+    public const float RunLift = 0.9f, RunAhead = 0.3f, RunFrom = 30f, RunFull = 50f, LookAhead = -0.15f, LookDown = -0.4f;
+
+    /// <summary>How much of the run lift applies (0 to 1; pure: the check and the fuzzer).</summary>
+    public static float RunLiftShare(float speed, float lookY, string setting, bool fullRun = true)
+    {
+        if (!fullRun || setting == "As is" || !float.IsFinite(speed) || !float.IsFinite(lookY)) return 0;
+        float bySpeed = Math.Clamp((speed - RunFrom) / (RunFull - RunFrom), 0, 1);
+        float byLook = Math.Clamp((lookY - LookDown) / (LookAhead - LookDown), 0, 1);
+        return bySpeed * byLook;
+    }
+    /// <summary>
     /// Carrying someone (play test clip 2026-11-17 19:55: the carried body on the shoulder filled half the over-the-shoulder view, and the first
     /// person eye sat inside it for a moment): the shoulder view looks from higher, further back and further out to the side, over the body;
     /// first person moves the eye further out of the face and a little up, past the body beside the head.
@@ -63,7 +83,19 @@ public static class Views
     public const float StartPitch = 0.12f;
 
     /// <summary>Tilts the views by <paramref name="radians"/> (positive looks down), within the range.</summary>
-    public static void Tilt(float radians) => Pitch = Math.Clamp(Pitch + radians, MinPitch, MaxPitch);
+    public static void Tilt(float radians) => Pitch = Current == View.Gun
+        ? Math.Clamp(Pitch + radians, GunUp, GunDown)
+        : Math.Clamp(Pitch + radians, MinPitch, MaxPitch);
+
+    /// <summary>The Gun view's tilt range (the gun's pitch arc, AirCombatLink): up to 85 degrees up, 5 down by default.</summary>
+    public static float GunUp = GunRules.DefaultUp, GunDown = GunRules.DefaultDown;
+
+    /// <summary>Sets the Gun view's tilt range (up &lt;= down; non-finite values keep the default).</summary>
+    public static void SetGunRange(float up, float down)
+    {
+        if (!float.IsFinite(up) || !float.IsFinite(down) || up > down) (up, down) = (GunRules.DefaultUp, GunRules.DefaultDown);
+        (GunUp, GunDown) = (up, down);
+    }
 
     /// <summary>
     /// The tilt the camera shows this frame: <see cref="Pitch"/> eased in over <see cref="EaseSeconds"/>. Play test 2026-11-17 ("VERY jittery"
@@ -154,7 +186,8 @@ public static class Views
     /// and slopes never clip through the ground into the underworld ocean.
     /// </summary>
     public static (Vector3 Target, float Distance) Pose(View view, Vector3 feet, Vector3? head, float yaw, float pitch, float side = 1, bool carrying = false,
-        float shoulderHeight = ShoulderHeight, float fovRad = 0, Func<float, float, float>? groundAt = null, float shoulderDistance = ShoulderDistance)
+        float shoulderHeight = ShoulderHeight, float fovRad = 0, Func<float, float, float>? groundAt = null, float runLift = 0,
+        float shoulderDistance = ShoulderDistance)
     {
         var back = new Vector3(MathF.Cos(pitch) * MathF.Sin(yaw), MathF.Sin(pitch), MathF.Cos(pitch) * MathF.Cos(yaw));
         var right = new Vector3(MathF.Cos(yaw), 0, -MathF.Sin(yaw));
@@ -197,6 +230,11 @@ public static class Views
         var forward = new Vector3(-MathF.Sin(yaw), 0, -MathF.Cos(yaw));
         var fpEye = (head ?? feet + new Vector3(0, HeadFallback, 0)) + forward * (carrying ? CarryFaceAhead : FaceAhead)
             + new Vector3(0, carrying ? CarryEyeLift : 0, 0);
+        if (!carrying && runLift > 0 && float.IsFinite(runLift))
+        {
+            float share = MathF.Min(runLift, 1);
+            fpEye += new Vector3(0, RunLift * share, 0) + forward * (RunAhead * share);
+        }
         if (groundAt is not null)
         {
             float radius = MathF.Max(2f, clearance * 0.4f);

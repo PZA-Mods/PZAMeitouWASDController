@@ -11,7 +11,7 @@ namespace PZA.WASDControl.Meitou;
 
 public static class Prompts
 {
-    public enum Place { World, Window, Menu, Dial, Build, Fight }
+    public enum Place { World, Window, Menu, Dial, Build, Cats, Fight, Flight, Glide, Vehicle }
 
     /// <summary>The strip stays this long after the last controller input (ms).</summary>
     public const long ShowMs = 30000;
@@ -31,8 +31,29 @@ public static class Prompts
 
     /// <summary>The prompts for a place, most useful first (the strip drops from the end when the screen is too narrow).</summary>
     /// <param name="safeVerb">The safe extra option A gives now (world), or null.</param>
-    public static string[] For(Place place, string? safeVerb) => place switch
+    public static string[] For(Place place, string? safeVerb) => For(place, safeVerb, keyboard: false);
+
+    /// <summary>The same, worded for the keyboard where <paramref name="keyboard"/> (the glider and flight: shown without a pad too).</summary>
+    public static string[] For(Place place, string? safeVerb, bool keyboard) => place switch
     {
+        Place.Glide when keyboard =>
+        [
+            Strings.Get("prompt.glide_dive_kb"), Strings.Get("prompt.glide_letgo_kb"),
+            .. Driver.FlightOn ? [Strings.Get("prompt.glide_fly_kb")] : Array.Empty<string>(),
+            Strings.Get("prompt.glide_steer_kb"),
+        ],
+        Place.Glide =>
+        [
+            Strings.Get("prompt.glide_dive"), Strings.Get("prompt.glide_letgo"),
+            .. Driver.FlightOn ? [Strings.Get("prompt.glide_fly")] : Array.Empty<string>(),
+            Strings.Get("prompt.glide_steer"),
+        ],
+        Place.Flight when keyboard =>
+        [
+            Strings.Get("prompt.flight_climb_kb"), Strings.Get("prompt.flight_boost_kb"),
+            .. Driver.GlideOn ? [Strings.Get("prompt.flight_glider_kb")] : Array.Empty<string>(),
+            Strings.Get("prompt.flight_land_kb"),
+        ],
         Place.World =>
         [
             .. safeVerb is { } v ? [Strings.Format("prompt.a_verb", v)] : Array.Empty<string>(),
@@ -40,6 +61,8 @@ public static class Prompts
             Strings.Get("prompt.rt"), Strings.Get("prompt.lt"), Strings.Get("prompt.lb"), Strings.Get("prompt.rb"), Strings.Get("prompt.views"),
         ],
         Place.Window => [Strings.Get("prompt.win_a"), Strings.Get("prompt.win_b"), Strings.Get("prompt.win_stick")],
+        Place.Cats => [Strings.Get("prompt.cats_dpad"), Strings.Get("prompt.cats_a"), Strings.Get("prompt.cats_x"), Strings.Get("prompt.cats_y"),
+            Strings.Get("prompt.cats_play"), Strings.Get("prompt.cats_b")],
         Place.Menu => [Strings.Get("prompt.menu_choose"), Strings.Get("prompt.menu_pick"), Strings.Get("prompt.menu_close")],
         Place.Build =>
         [
@@ -53,6 +76,24 @@ public static class Prompts
             Strings.Get("prompt.fight_r3"), Strings.Get("prompt.fight_leave"),
             .. ManualCombatLink.HasCrossbow ? [Strings.Get("prompt.fight_swap")] : Array.Empty<string>(),
         ],
+        Place.Flight =>
+        [
+            Strings.Get("prompt.flight_climb"), Strings.Get("prompt.flight_boost"),
+            .. Driver.GlideOn ? [Strings.Get("prompt.flight_glider")] : Array.Empty<string>(),
+            Strings.Get("prompt.flight_bail"), Strings.Get("prompt.flight_views"),
+        ],
+        Place.Vehicle when keyboard =>
+        [
+            Strings.Get(VehicleDrive.Role == RideRole.Driver ? "prompt.vehicle_drive_kb" : "prompt.vehicle_passenger"),
+            .. VehicleDrive.Role == RideRole.Driver && VehicleDrive.InAir ? [Strings.Get("prompt.vehicle_flight_kb")] : Array.Empty<string>(),
+            Strings.Get("prompt.vehicle_leave_kb"), Strings.Get("prompt.vehicle_views_kb"),
+        ],
+        Place.Vehicle =>
+        [
+            Strings.Get(VehicleDrive.Role == RideRole.Driver ? "prompt.vehicle_drive" : "prompt.vehicle_passenger"),
+            .. VehicleDrive.Role == RideRole.Driver && VehicleDrive.InAir ? [Strings.Get("prompt.vehicle_flight")] : Array.Empty<string>(),
+            Strings.Get("prompt.vehicle_leave"), Strings.Get("prompt.views"),
+        ],
         _ => [],
     };
 
@@ -61,7 +102,11 @@ public static class Prompts
         SquadWheel.IsOpen || ScreenWheel.IsOpen || OrdersDial.IsOpen ? Place.Dial
         : Access.ContextMenuOpen(player) ? Place.Menu
         : BuildPad.On ? Place.Build
+        : CatsLink.Picking && CatsLink.HasPad ? Place.Cats
         : Look.WindowOpen(player) ? Place.Window
+        : VehicleDrive.Riding ? Place.Vehicle
+        : Driver.IsFlyingNow ? Place.Flight
+        : Driver.IsGlidingNow ? Place.Glide
         : ManualCombatLink.Live ? Place.Fight
         : Place.World;
 
@@ -79,13 +124,16 @@ public static class Prompts
     /// <summary>Draws the strip (no dial open; the dial has its own hints).</summary>
     internal static void Draw(DebugOverlay o, int w, int h, object player)
     {
-        if (!Driver.Settings.ShowPrompts || !PadInUse) return;
+        if (!Driver.Settings.ShowPrompts) return;
         var place = Now(player);
         if (place == Place.Dial) return;
+        // the glider and flight have controls of their own: their strip shows with the keyboard too, worded for it
+        bool keyboard = !PadInUse;
+        if (keyboard && place is not (Place.Glide or Place.Flight or Place.Vehicle)) return;
         float s = h / 1080f, scale = 0.9f * s, pad = 10 * s;
         // A with nothing under the crosshair jumps: named as the safe verb would be
         string? a = SafeExtra.Verb ?? (Driver.JumpOn ? Strings.Get("prompt.jump_verb") : null);
-        string line = Fit(For(place, a), w - 80 * s, t => o.MeasureText(t, scale));
+        string line = Fit(For(place, a, keyboard), w - 80 * s, t => o.MeasureText(t, scale));
         if (line.Length == 0) return;
         float tw = o.MeasureText(line, scale), x0 = (w - tw) / 2 - pad, x1 = (w + tw) / 2 + pad, y0 = 8 * s, y1 = y0 + 30 * s;
         o.Flush(w, h);

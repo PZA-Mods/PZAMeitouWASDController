@@ -7,6 +7,8 @@
 //   ReleaseSteering, SteeringHeld, Keys. A combat mod reads who WASD steers and where the player pushes (keys or stick, the same numbers),
 //   and holds WASD's move / stop orders while that character fights (a move order or a stop ends a Meitou fight), instead of patching the
 //   command queue or reading WASD's internals. Contract and examples: docs/api.md.
+// Version 3 (2026-11-29, for LEAF / VFX): Flyer, Flying, FlightModeName, FlightSpeed, FlightVelocity, FlightAttitude, and
+//   Flight(id, out mode, out speedMps, out pitchRad) for LEAF on Meitou's flight wings (per character, allocation-free).
 //
 // Camera ownership agreed with the Kit (2026-11-21): a Kit shot owns the camera while its CameraApi.Holding (Busy on older Kits); outside
 // shots the latest player choice wins: picking a Kit camera calls SetNormalView, and the Kit stands its cameras down while ViewActive.
@@ -17,8 +19,8 @@ namespace PZA.WASDControl.Meitou;
 
 public static class WasdApi
 {
-    /// <summary>The contract version (2).</summary>
-    public const int Version = 2;
+    /// <summary>The contract version (3: adds Flyer, Flying, FlightModeName, FlightSpeed, FlightVelocity, FlightAttitude and Flight(id, ...) for LEAF/VFX interop).</summary>
+    public const int Version = 3;
 
     /// <summary>WASD Control is on (W A S D / the pad steer the first selected character).</summary>
     public static bool On => Driver.On;
@@ -86,7 +88,7 @@ public static class WasdApi
         get { lock (s_holds) return s_holds.Count > 0; }
     }
 
-    /// <summary>v2: the keys WASD uses now, as "name=key" ("toggle=V", "jump=Shift+U", ...), so another mod can stay off them or say where
+    /// <summary>v2: the keys WASD uses now, as "name=key" ("toggle=V", "jump=Shift+I", ...), so another mod can stay off them or say where
     /// they clash. The pad's layout is fixed and listed in docs/api.md.</summary>
     public static string[] Keys
     {
@@ -94,17 +96,73 @@ public static class WasdApi
         {
             var list = new List<string>();
             foreach (var a in Enum.GetValues<KeyAction>()) list.Add(a.ToString().ToLowerInvariant() + "=" + global::PZA.WASDControl.Meitou.Keys.Of(a));
-            list.Add("jump=Shift+U");
+            list.Add("jump=" + Driver.JumpKeyName);
             list.Add("move=W,A,S,D");
             return [.. list];
         }
     }
 
+    // ------------------------------------------------------------------------------------------------ version 3 (flight interop for LEAF / VFX)
+
+    /// <summary>v3: the character currently in controlled 3D flight, or null when nobody is flying.</summary>
+    public static CharacterId? Flyer => On ? s_flyer : null;
+
+    /// <summary>v3: whether the steered character is currently in controlled 3D flight.</summary>
+    public static bool Flying => On && s_flyer.HasValue;
+
+    /// <summary>v3: current flight regime: "None", "Hover", "Cruise", or "Dive" (string so callers need no reference to WASD types).</summary>
+    public static string FlightModeName => Flying ? s_flightMode : "None";
+
+    /// <summary>v3: current 3D flight speed in world units/s (10 u = 1 m/s; cruise 90, boost 220; 0 when not flying).</summary>
+    public static float FlightSpeed => Flying ? s_flightSpeed : 0f;
+
+    /// <summary>v3: true 3D flight velocity in world units/s (CharacterHot.Velocity is intentionally zeroed per F177; LEAF reads this for real slipstream wind).</summary>
+    public static Vector3 FlightVelocity => Flying ? s_flightVel : Vector3.Zero;
+
+    /// <summary>v3: current 3D visual attitude (X = Yaw, Y = Pitch, Z = Roll) in radians; zero when not flying.</summary>
+    public static Vector3 FlightAttitude => Flying ? s_flightAtt : Vector3.Zero;
+
+    /// <summary>
+    /// v3 (2026-11-29, LEAF on Meitou's flight wings): whether <paramref name="id"/> is
+    /// in controlled 3D flight now, and if so its regime ("Hover" / "Cruise" / "Dive"), speed in m/s and pitch in radians (FlightState.Pitch: 0 upright in a hover,
+    /// positive leans the body forward / nose down, up to 1.40; a steep climb can take it below 0, to -1.35 at most).
+    /// While <paramref name="id"/> glides under the glider (GlideSystem) it also answers true, with mode "Glide", the glide speed (its whole
+    /// 3D velocity, sink included) and pitch 0 (added 2026-11-29 for Valkyrie's wings, still Version 3: a caller that does not know "Glide"
+    /// treats it as an unknown mode). Flying, Flyer and the Flight* properties stay flight only.
+    /// Asked for any character: only one character flies at a time, so every other one answers false with "None", 0, 0. Read-only, no
+    /// allocation, never throws; meant to be called once per cloth tick per wearer.
+    /// </summary>
+    public static bool Flight(CharacterId id, out string mode, out float speedMps, out float pitchRad)
+    {
+        if (On && s_flyer is { } flyer && flyer == id)
+        {
+            (mode, speedMps, pitchRad) = (s_flightMode, s_flightSpeed / UnitsPerMetre, s_flightAtt.Y);
+            return true;
+        }
+        if (On && s_glider is { } glider && glider == id)
+        {
+            (mode, speedMps, pitchRad) = ("Glide", s_glideSpeed / UnitsPerMetre, 0f);   // the glider has no pitch of its own: the body hangs upright
+            return true;
+        }
+        (mode, speedMps, pitchRad) = ("None", 0f, 0f);
+        return false;
+    }
+
+    /// <summary>World units in a metre (Kenshi: 10).</summary>
+    const float UnitsPerMetre = 10f;
+
+    /// <summary>The regime names, made once (PublishFlight runs every frame and Flight per cloth tick: no string is built there).</summary>
+    public static string ModeName(FlightMode m) => m switch { FlightMode.Hover => "Hover", FlightMode.Cruise => "Cruise", FlightMode.Dive => "Dive", _ => "None" };
+
     // ------------------------------------------------------------------------------------------------ WASD's side
 
     static volatile string? s_normalFor;
-    static CharacterId? s_steered;
+    static CharacterId? s_steered, s_flyer;
     static Vector2 s_intent, s_world;
+    static volatile string s_flightMode = "None";
+    static float s_flightSpeed, s_glideSpeed;
+    static CharacterId? s_glider;
+    static Vector3 s_flightVel, s_flightAtt;
     static readonly Dictionary<string, int> s_holds = new(StringComparer.Ordinal);
     static volatile string? s_heldLog;
 
@@ -141,10 +199,42 @@ public static class WasdApi
         }
     }
 
+    /// <summary>FlightVisual.Sync, every frame: publishes the live 3D flight state for LEAF and other mods.</summary>
+    internal static void PublishFlight(CharacterId? flyer, FlightState? state)
+    {
+        if (flyer is not { } id || state is not { } fs)
+        {
+            s_flyer = null;
+            s_flightMode = "None";
+            s_flightSpeed = 0f;
+            s_flightVel = Vector3.Zero;
+            s_flightAtt = Vector3.Zero;
+            return;
+        }
+        s_flyer = id;
+        s_flightMode = ModeName(fs.Mode);
+        s_flightSpeed = fs.Velocity.Length();
+        s_flightVel = fs.Velocity;
+        s_flightAtt = new Vector3(fs.Yaw, fs.Pitch, fs.Roll);
+    }
+
+    /// <summary>Driver.OnFrame, every frame: the character under the glider and its speed (world units/s), or nobody.</summary>
+    internal static void PublishGlide(CharacterId? glider, GlideState? state)
+    {
+        if (glider is not { } id || state is not { } gs || !float.IsFinite(gs.Velocity.LengthSquared()))
+        {
+            (s_glider, s_glideSpeed) = (null, 0f);
+            return;
+        }
+        (s_glider, s_glideSpeed) = (id, gs.Velocity.Length());
+    }
+
     /// <summary>A new world, or WASD turned off: every hold ends, nothing is reported.</summary>
     internal static void Clear()
     {
         lock (s_holds) s_holds.Clear();
         (s_steered, s_intent, s_world) = (null, Vector2.Zero, Vector2.Zero);
+        PublishFlight(null, null);
+        PublishGlide(null, null);
     }
 }

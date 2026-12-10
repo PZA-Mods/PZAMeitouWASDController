@@ -36,8 +36,10 @@ public sealed class WasdControlMod : IMod
         if (JumpSystem.Register(context))
         {
             Log.Line(StaleStumblePatch.Apply(context.Harmony));   // Meitou's stale stumble (2026-11-20): optional, logged
-            Log.Line(JumpOverPatch.Apply(context.Harmony));       // the jump over leftover crossbow poses and stumbles where the clip is chosen
+            Log.Line(JumpOverPatch.Apply(context.Harmony));
+            Log.Line(FirstPersonHead.Apply(context.Harmony));   // first person draws no head of its own (2026-11-29)       // the jump over leftover crossbow poses and stumbles where the clip is chosen
         }
+        Log.Line(RoofsIndoors.Apply(context.Harmony));   // roofs drawn indoors in the close views (2026-11-29)
         // manual weapon switching (2026-11-20): the choice per character and the patch on Fighter.Weapon
         Log.Line(WeaponChoiceSystem.Apply(context.Harmony));
         if (WeaponChoiceSystem.Installed) context.AddSystem("weapon", _ => new WeaponChoiceSystem(), SystemAnchor.AfterPart(StandardParts.Movement));
@@ -47,6 +49,14 @@ public sealed class WasdControlMod : IMod
             // the planned leap's flight (prototype): at the very end, after the root motion it overrides (LeapSystem)
             context.AddSystem("leap", _ => new LeapSystem(), SystemAnchor.End);
         }
+        // the glider: at the very end too, after the leap, so its place is the last written
+        context.AddSystem("glide", b => new GlideSystem(b.Find<global::Meitou.Simulation.Combat.CombatSystem>()), SystemAnchor.End);
+        // controlled 3D flight: at SystemAnchor.End after the glider
+        // hands on an air vehicle of the VehicleFramework: the held steer, per world; the postfix on its pilot is patched in
+        // when the framework is found (VehicleLink)
+        VehicleHandsPatch.Harmony = context.Harmony;
+        context.AddSystem("vehicle_hands", _ => new VehicleHands(), SystemAnchor.End);
+        context.AddSystem("flight", b => new FlightSystem(b.Find<global::Meitou.Simulation.Combat.CombatSystem>()), SystemAnchor.End);
 
         context.AddDebugCommand(Strings.Get("debug.toggle"), _ => Driver.Toggle("F10"));
         context.AddDebugCommand(Strings.Get("debug.window"), _ => { WasdWindow.Window.Open(); return Strings.Get("debug.window"); });
@@ -76,6 +86,7 @@ public sealed class WasdControlMod : IMod
             Log.Line(Strings.Format("log.patch", Crosshair.Apply(harmony)));   // optional: without it the arrow stays
             Log.Line(Strings.Format("log.patch", SquadWheel.Apply(harmony)));   // optional: without it the dial is not drawn
             Log.Line(Strings.Format("log.patch", PickThrough.Apply(harmony)));  // optional: your character can block the crosshair without it
+            Log.Line(Strings.Format("log.patch", FlightVisual.Apply(harmony))); // optional: Tier 2 3D flight pitch & bank (falls back to upright)
             return true;
         }
         catch (Exception e)

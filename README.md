@@ -1,6 +1,17 @@
-# PZA's WASD & Controller Support for Meitou (beta 0.11.5)
+# PZA's WASD & Controller Support for Meitou (beta 0.12.1)
 
-**Version 0.11.5 (beta, 2026-12-07):** the over-the-shoulder camera no longer jumps onto gates and arches, and a new **Over-the-shoulder distance** setting (1.2 to 6 m, default 2) sets how far behind you it sits. Runs on Meitou 0.26.3 nightlies and 0.27.0; the jump shows over leftover combat poses on 0.27.0; the field-of-view hints say 45 degrees from Meitou 0.27.
+**Version 0.12.1 (beta, 2026-12-10):** The flying update: a glider, controlled flight and vehicles, plus a new jump key.
+
+**0.12.1:** getting in and out of a vehicle moved from Shift+O to **Shift+Enter**, so Shift+O is LEAF on Meitou's window key alone.
+
+- **[BETA] Glider.** Press jump again in the air, or jump toward a drop of 2.5 m or more, and a glider opens: drift down, steer with W A S D or the stick, land softly with no fall damage. Hold Shift (or L3) to dive; jump again to let go.
+- **[BETA] Controlled flight.** Shift+T (or hold A) takes off. Fly where you look; RT / LT climb and descend; Shift or L3 boosts; a jump press opens the glider; Shift+T lands. On / off in Settings > Mods.
+- **[BETA] Vehicles.** With deseven's VehicleFramework (and MadBeep's vehicles): Shift+Enter gets in and out, W A S D or the stick drive. A parked helicopter takes off with the jump key or a push (the rotor spins up for about 3 s), then hovers; the jump key switches Hover and Land.
+- **New jump key: Shift+Space,** and it does not pause the game (plain Space still pauses). Settings > Mods > Jump key also offers Shift+I or Ctrl+Shift+U. Shift+U is now free for PZA's Supply Lines.
+- **Weapon pick for keyboard and mouse.** AUTO / HIP / FISTS on the window's Control tab; it was only on the controller's orders dial.
+- **Also in this release (0.11.5):** the over-the-shoulder camera no longer jumps onto gates and arches; an Over-the-shoulder distance setting; runs on Meitou 0.27.
+
+**0.11.5 (2026-12-07):** the over-the-shoulder camera no longer jumps onto gates and arches, and a new **Over-the-shoulder distance** setting (1.2 to 6 m, default 2) sets how far behind you it sits. Runs on Meitou 0.26.3 nightlies and 0.27.0; the jump shows over leftover combat poses on 0.27.0; the field-of-view hints say 45 degrees from Meitou 0.27.
 
 **0.11.4 (2026-12-04):** the walk / jog the left stick sets is always put back, so characters no longer stay stuck at a jog; with the Manual Combat mod the controller moves, dodges and fights again in a fight.
 
@@ -15,7 +26,7 @@ button) to switch it on and off; while it is off, Meitou plays as usual.
 ![PZA's WASD & Controller Support: the controller layout](media/controller-layout.png)
 
 ## New in 0.11.0
-- **[BETA] Jump:** Shift+U, or A with nothing under the crosshair. A hop from standing; walk and run jumps on the move. On / off in Settings > Mods.
+- **[BETA] Jump:** the jump key (Shift+Space since 0.12.0), or A with nothing under the crosshair. A hop from standing; walk and run jumps on the move. On / off in Settings > Mods.
 - **[BETA] Ledges: Fall** (off by default): push on at a drop and you tumble over it as a ragdoll; jump at a drop to leap off. Legs are hurt
   by how hard you land. **R3 during a jump:** dive.
 - **[BETA] Leap:** jump at a small gap, lip or low step and you leap across onto the ground beyond.

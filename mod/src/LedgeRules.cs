@@ -280,6 +280,20 @@ public sealed class TumbleTracker
         _still = 0;
     }
 
+    /// <summary>Why a tumble could not start now (busy, cooldown), or null: read only (a glide or flight let-go asks before it lets go).</summary>
+    public string? StartRefusal() => Active ? "busy" : CooldownLeft > 0 ? "cooldown" : null;
+
+    /// <summary>
+    /// The tumble taken over in mid-air by the glider or flight (TumbleSystem.Cancel): it ends with no drop and no cooldown, since the player
+    /// caught the fall. Play test 2026-11-30 (the user: "flapping through glider and ragdolling ... i was standing mid-air, then teleported to
+    /// ground"): a glider opened out of a tumble started the 3 s cooldown, and letting go of it 1.1 s later had its tumble refused.
+    /// </summary>
+    public void Recover()
+    {
+        Active = false;
+        WantsNudge = false;
+    }
+
     /// <summary>Starts a tumble at <paramref name="at"/>; false with the reason when one is running, in its cooldown, or the reading is broken.</summary>
     public bool TryStart(Vector3 at, out string why)
     {

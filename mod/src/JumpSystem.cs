@@ -184,6 +184,23 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
         }
     }
 
+    /// <summary>Ends <paramref name="id"/>'s jump (and its leap) in <paramref name="world"/> now: the glider takes over. Serial phases only.</summary>
+    public static void Cancel(object world, CharacterId id)
+    {
+        if (Of(world) is { } s && s._playing.Remove(id)) Counters.Add("jump.cancelled_by_glide");
+    }
+
+    /// <summary>Plays the soft landing (pza_land_soft) for <paramref name="id"/> from <paramref name="tick"/>: the glider's touch-down. Serial
+    /// phases only; nothing when the clip's technique is missing.</summary>
+    public static void Land(object world, CharacterId id, long tick)
+    {
+        if (Of(world) is not { } s || !s._techniques.ContainsKey(JumpClip.LandSoft) || s._world is not { } w) return;
+        int ticks = JumpRules.Ticks(JumpClip.LandSoft, w.TickSeconds);
+        s._playing[id] = new Playing(JumpClip.LandSoft, tick, ticks, tick + ticks + (long)MathF.Ceiling(JumpRules.Cooldown / w.TickSeconds), false);
+        s._started++;
+        Counters.Add("jump.started." + JumpRules.Name(JumpClip.LandSoft));
+    }
+
     readonly List<Vector3> _triangles = [];
 
     /// <summary>Why the leap's body would hit a building (LeapRules.BodyClear on the building collision near the arc), or null when clear:
@@ -234,6 +251,11 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
 
     string Tech(int index) => _combat!.Techniques is { } t && index < t.Count ? $"{index} {t[index].AnimName}" : index.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    /// <summary>The flight pose "Arms back": the data mod's technique on the game's sneak-run clip, held at this share of it (mid-stride).</summary>
+    public const string ArmsBackAnim = "ninjarun";
+    public const float ArmsBackFrame = 0.25f;
+    Technique? _armsBack;
+
     /// <summary>The data mod's techniques by anim name (the first of each name).</summary>
     void FindTechniques()
     {
@@ -244,6 +266,8 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
             if (c == JumpClip.None) continue;
             if (_combat.Techniques.FirstOrDefault(t => t.AnimName == JumpRules.Name(c)) is { } t) _techniques[c] = t;
         }
+        _armsBack = _combat.Techniques.FirstOrDefault(t => t.AnimName == ArmsBackAnim);
+        Counters.Add(_armsBack is null ? "flight.pose_no_armsback" : "flight.pose_armsback_found");
         if (_techniques.Count == 0) Log.Line(Strings.Get("log.jump_no_data"));
         Counters.Add("jump.techniques." + _techniques.Count);
     }
@@ -255,7 +279,13 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
     /// <summary>The technique and progress for <paramref name="id"/> at <paramref name="tick"/>, or null. Read-only: called on any thread.</summary>
     public static (Technique Technique, float Progress)? Answer(object world, CharacterId id, long tick)
     {
-        if (Of(world) is not { } s || !s._playing.TryGetValue(id, out var p)) return null;
+        if (Of(world) is not { } s) return null;
+        // controlled flight & glider: hold pza_jump_forward at its apex while airborne
+        if (FlightSystem.Flying(world, id) && Driver.Settings.FlightPose != "Jump" && s._armsBack is { } back)
+            return (back, ArmsBackFrame);
+        if (FlightSystem.Flying(world, id) || GlideSystem.Gliding(world, id))
+            return s._techniques.TryGetValue(JumpClip.Forward, out var g) ? (g, GlideRules.HoldProgress(JumpRules.Length(JumpClip.Forward))) : null;
+        if (!s._playing.TryGetValue(id, out var p)) return null;
         if (JumpRules.Progress(p.Start, p.Ticks, tick) is not { } window) return null;
         return s._techniques.TryGetValue(p.Clip, out var t) ? (t, JumpRules.ClipProgress(p.Clip, p.Quick, window)) : null;
     }

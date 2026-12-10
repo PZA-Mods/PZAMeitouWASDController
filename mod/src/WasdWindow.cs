@@ -47,10 +47,13 @@ public static class WasdWindow
                 L.Button("DistanceLess", 0.515, 0.402, 0.08, 0.046), L.Slider("DistanceSlider", 0.605, 0.402, 0.275, 0.046, range: DistancePositions, pos: DistancePos(Driver.Settings.ShoulderDistance)), L.Button("DistanceMore", 0.89, 0.402, 0.08, 0.046),
                 L.Text("lbSteer", 0.03, 0.454, 0.94, 0.032),
                 L.Button("Steer30", 0.03, 0.488, 0.2175, 0.046), L.Button("Steer40", 0.2708, 0.488, 0.2175, 0.046), L.Button("Steer60", 0.5117, 0.488, 0.2175, 0.046), L.Button("Steer80", 0.7525, 0.488, 0.2175, 0.046),
-                L.Text("lbInvert", 0.03, 0.540, 0.94, 0.032),
-                L.Button("InvertOff", 0.03, 0.574, 0.455, 0.046), L.Button("InvertOn", 0.515, 0.574, 0.455, 0.046),
-                L.Text("lbSide", 0.03, 0.626, 0.94, 0.032),
-                L.Button("SideLeft", 0.03, 0.660, 0.455, 0.046), L.Button("SideRight", 0.515, 0.660, 0.455, 0.046),
+                // 2026-12-10: invert and shoulder side share a row, so the weapon pick (the Orders dial's Weapons page, until now the pad's
+                // only) fits under them (the user: "the switch weapons feature is ONLY for people on controller ... maybe a button?")
+                L.Text("lbInvert", 0.03, 0.540, 0.41, 0.032), L.Text("lbSide", 0.46, 0.540, 0.51, 0.032),
+                L.Button("InvertOff", 0.03, 0.574, 0.2, 0.046), L.Button("InvertOn", 0.24, 0.574, 0.2, 0.046),
+                L.Button("SideLeft", 0.46, 0.574, 0.25, 0.046), L.Button("SideRight", 0.72, 0.574, 0.25, 0.046),
+                L.Text("lbWeapon", 0.03, 0.626, 0.94, 0.032),
+                L.Button("WeaponAuto", 0.03, 0.660, 0.3, 0.046), L.Button("WeaponHip", 0.35, 0.660, 0.3, 0.046), L.Button("WeaponFists", 0.67, 0.660, 0.3, 0.046),
                 L.Text("lbDialTime", 0.03, 0.712, 0.94, 0.032),
                 L.Button("DialSlow", 0.03, 0.746, 0.3, 0.046), L.Button("DialPause", 0.35, 0.746, 0.3, 0.046), L.Button("DialNormal", 0.67, 0.746, 0.3, 0.046),
                 L.Text("lbLedges", 0.03, 0.798, 0.94, 0.032),
@@ -165,6 +168,19 @@ public static class WasdWindow
         b.Text["ManualCombatOn"] = mc ? Pick("win.on", s.ManualCombat) : Strings.Get("win.ledges_off");
         b.Text["ManualCombatOff"] = mc ? Pick("win.off", !s.ManualCombat) : Strings.Get("win.ledges_off");
         if (mc) PzaWindow.Enable(b, "ManualCombatOn", "ManualCombatOff");
+        // the weapon pick for the character you steer (as the Orders dial's Weapons page): the current one marked, HIP only with a hip weapon
+        var player = Driver.Player;
+        var me = player is null ? null : OrdersDial.Me(player);
+        var weapon = me is null ? (WeaponPick?)null : WeaponChoiceSystem.Of(me.Id);
+        b.Text["lbWeapon"] = Strings.Get(me is null ? "win.weapon_none" : "win.weapon");
+        b.Text["WeaponAuto"] = Pick("weapon.auto", weapon == WeaponPick.Auto);
+        b.Text["WeaponHip"] = Pick("win.weapon_hip", weapon == WeaponPick.Hip);
+        b.Text["WeaponFists"] = Pick("weapon.fists", weapon == WeaponPick.Fists);
+        if (me is not null)
+        {
+            PzaWindow.Enable(b, "WeaponAuto", "WeaponFists");
+            if (OrdersDial.HasHipWeapon(player!)) PzaWindow.Enable(b, "WeaponHip");
+        }
 
         b.Text["lbKeysIntro"] = Strings.Get("keys.intro");
         foreach (var a in KeyRows)
@@ -227,6 +243,9 @@ public static class WasdWindow
             case "LedgesFall" when LedgePatch.Installed: Driver.SetSetting(nameof(DcSettings.Ledges), "Fall"); Counters.Add("ledge.setting_fall"); break;
             case "ManualCombatOn" when ManualCombatLink.Available: ManualCombatLink.SetEnabled(true, Driver.Player is { } p1 ? Access.Session(p1) : null, "window"); break;
             case "ManualCombatOff" when ManualCombatLink.Available: ManualCombatLink.SetEnabled(false, Driver.Player is { } p2 ? Access.Session(p2) : null, "window"); break;
+            case "WeaponAuto" when Driver.Player is { } w1: OrdersDial.PickWeapon(w1, WeaponPick.Auto); Counters.Add("weapon.window"); break;
+            case "WeaponHip" when Driver.Player is { } w2 && OrdersDial.HasHipWeapon(w2): OrdersDial.PickWeapon(w2, WeaponPick.Hip); Counters.Add("weapon.window"); break;
+            case "WeaponFists" when Driver.Player is { } w3: OrdersDial.PickWeapon(w3, WeaponPick.Fists); Counters.Add("weapon.window"); break;
             case "InvertOff": Driver.SetSetting(nameof(DcSettings.InvertLook), false); break;
             case "InvertOn": Driver.SetSetting(nameof(DcSettings.InvertLook), true); break;
             case "SideLeft": Driver.SetSetting(nameof(DcSettings.ShoulderSide), "Left"); break;

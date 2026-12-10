@@ -25,6 +25,27 @@ public sealed record TumbleCommand(CharacterId Id, Vector3 Push) : SimCommand;
 
 public sealed class TumbleSystem : ITickSystem, IStateHashed
 {
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, TumbleSystem> s_byWorld = new();
+    World? _world;
+
+    void Bind(World world)
+    {
+        if (ReferenceEquals(_world, world)) return;
+        _world = world;
+        s_byWorld.AddOrUpdate(world, this);
+    }
+
+    /// <summary>Cancels <paramref name="id"/>'s active tumble (e.g. mid-air flight or glider recovery). Serial phases only.</summary>
+    public static bool Cancel(object world, CharacterId id)
+    {
+        if (!s_byWorld.TryGetValue(world, out var s) || s_tumblingId != id) return false;
+        s_tumbler = null;
+        s_tumblingId = null;
+        s._tracker.Recover();   // the fall was caught: no cooldown for the next let-go (2026-11-30)
+        Counters.Add("ledge.recovered_midair");
+        return true;
+    }
+
     /// <summary>The one character that tumbles now (read by LedgePatch on any thread; written only in the serial phases).</summary>
     static volatile CharacterCold? s_tumbler;
     /// <summary>The character tumbling now, for the host (the driver stops steering it); null when none.</summary>
@@ -68,12 +89,14 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
+        Bind(world);
         foreach (var c in commands)
             if (c is TumbleCommand t) Start(world, t);
     }
 
     public void SlowWorld(World world)
     {
+        Bind(world);
         if (!_tracker.Active)
         {
             _tracker.Step(world.TickSeconds, default, false);   // the cooldown
@@ -114,6 +137,26 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
     }
 
     #region Start
+
+    /// <summary>
+    /// Why a tumble for <paramref name="id"/> thrown by <paramref name="push"/> would be refused now, or null when it would start: Start's own
+    /// tests, read only. The glider's let-go and flight's bail-out ask before they let go, so a refusal never leaves the body in mid-air.
+    /// </summary>
+    public static string? WouldRefuse(World world, CharacterId id, Vector3 push) =>
+        s_byWorld.TryGetValue(world, out var s) ? s.Refusal(world, id, push) : "no_system";
+
+    string? Refusal(World world, CharacterId id, Vector3 push)
+    {
+        var table = world.Characters;
+        if (!LedgePatch.Installed) return "no_patch";
+        if (!table.TryResolveNext(id, out int slot) || table.Cold(slot) is not { } cold) return "gone";
+        if (!cold.IsPlayer) return "not_player";
+        if (!IsSteered(id)) return "not_steered";
+        if (!Free(cold)) return "not_free";
+        if (cold.Medical is not { Dead: false, Incapacitated: false }) return "down";
+        if (_ragdolls is null || !_ragdolls.HasRagdoll(cold)) return "no_ragdoll";
+        return Way(table.Next[slot].Position, push) ?? _tracker.StartRefusal();
+    }
 
     void Start(World world, TumbleCommand t)
     {
