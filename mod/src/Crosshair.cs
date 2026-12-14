@@ -14,13 +14,21 @@ public static class Crosshair
     /// <summary>Kenshi's main ink (#afa68b) over a dark edge, as the game's own text.</summary>
     static readonly Vector4 Ink = new(175 / 255f, 166 / 255f, 139 / 255f, 0.95f), Edge = new(0.06f, 0.03f, 0.02f, 0.85f);
 
+    /// <summary>The type whose DrawPointer got the prefix (UiTextureStore on 0.27.1-nightly.20261211+, else UiPainter); empty when none.</summary>
+    public static string Patched { get; private set; } = "";
+
     static FieldInfo? s_overlay;
     static MethodInfo? s_rect, s_flush;
 
     /// <summary>Patches UiPainter.DrawPointer when every member is there; a line saying what happened. Optional: without it the arrow stays.</summary>
     public static string Apply(Harmony h)
     {
-        var painter = AccessTools.TypeByName("Meitou.Game.Rendering.Ui.UiPainter");
+        // Meitou 0.27.1-nightly.20261211+ ("Extract UiTextureStore"): the game draws the pointer through UiTextureStore.DrawPointer
+        // (PointerView -> player.UiTextures), no longer through UiPainter.DrawPointer, so a prefix on the painter never ran and the views lost
+        // the crosshair (2026-12-13, user: "I do not see a crosshair anymore"). The store when it has the method, else the painter.
+        var store = AccessTools.TypeByName("Meitou.Game.Rendering.Ui.UiTextureStore");
+        var painter = store is not null && AccessTools.Method(store, "DrawPointer") is not null && AccessTools.Field(store, "_overlay") is not null
+            ? store : AccessTools.TypeByName("Meitou.Game.Rendering.Ui.UiPainter");
         var draw = painter is null ? null : AccessTools.Method(painter, "DrawPointer");
         s_overlay = painter is null ? null : AccessTools.Field(painter, "_overlay");
         var overlayType = s_overlay?.FieldType;
@@ -29,7 +37,8 @@ public static class Crosshair
         if (draw is null || s_overlay is null || s_rect is null || s_flush is null) return "crosshair: UiPainter members missing, the arrow stays";
 
         h.Patch(draw, prefix: new HarmonyMethod(AccessTools.Method(typeof(Crosshair), nameof(DrawPointerPrefix))));
-        return "patched UiPainter.DrawPointer prefix (crosshair)";
+        Patched = painter!.Name;
+        return "patched " + painter.Name + ".DrawPointer prefix (crosshair)";
     }
 
     static bool DrawPointerPrefix(object __instance, string name, Vector2 mouse, int width, int height, object? pass)

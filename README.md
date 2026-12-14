@@ -1,6 +1,6 @@
-# PZA's WASD & Controller Support for Meitou (beta 0.12.1)
+# PZA's WASD & Controller Support for Meitou (beta 0.12.2)
 
-**Version 0.12.1 (beta, 2026-12-10):** The flying update: a glider, controlled flight and vehicles, plus a new jump key.
+**Version 0.12.2 (beta):** a hotfix for the Meitou 0.27.1 nightlies, where the mod stayed off, and the views' crosshair draws again there. **0.12.1 (2026-12-10):** The flying update: a glider, controlled flight and vehicles, plus a new jump key.
 
 **0.12.1:** getting in and out of a vehicle moved from Shift+O to **Shift+Enter**, so Shift+O is LEAF on Meitou's window key alone.
 

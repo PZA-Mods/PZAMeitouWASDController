@@ -212,11 +212,13 @@ public static class Patches
         }
     }
 
-    static void TickPostfix(WorldSession __instance)
+    // object: on Meitou 0.27.1 nightlies Tick is ClientSession's (a WorldSession-typed __instance makes Harmony refuse the patch), and a joined
+    // server's replica is no WorldSession.
+    static void TickPostfix(object __instance)
     {
         try
         {
-            Driver.OnTick(__instance);
+            if (__instance is WorldSession session) Driver.OnTick(session);
         }
         catch (Exception e)
         {

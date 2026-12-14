@@ -21,6 +21,7 @@ param(
     [double]$FuzzSeconds = 0,
     [string]$FuzzOnly = "",
     [string]$MeitouDir = "",
+    [string]$RunOn = "",
     [string]$JumpData = "",
     [switch]$NoJump
 )
@@ -103,14 +104,18 @@ Write-Host "staged $stage :"
 Get-ChildItem $stage | ForEach-Object { Write-Host ("  {0,-22} {1,8} bytes" -f $_.Name, $_.Length) }
 
 if ($Check -or $Fuzz) {
-    $rt = Join-Path $here ("out\checkrt-" + (Split-Path $MeitouDir -Leaf))
+    # -RunOn <dir>: run the check on ANOTHER Meitou's runtime and assemblies, the mod still built against -MeitouDir (2026-12-13: a build made
+    # against the 0.27.1 nightlies named ClientSession and crashed every older Meitou on the first key; ship a build of the oldest supported API
+    # and prove it on the newest this way)
+    $checkOn = if ($RunOn) { [System.IO.Path]::GetFullPath($RunOn) } else { $MeitouDir }
+    $rt = Join-Path $here ("out\checkrt-" + (Split-Path $checkOn -Leaf))
     New-Item -ItemType Directory -Force $rt | Out-Null
     # The runtime and Meitou assemblies the checker needs, copied from the release (nothing in the release is changed).
     $patterns = "System*.dll", "Microsoft.*.dll", "mscorlib.dll", "netstandard.dll", "WindowsBase.dll", "coreclr.dll", "clrjit.dll",
                 "clrgc.dll", "hostfxr.dll", "hostpolicy.dll", "Meitou*.dll", "0Harmony.dll", "Bepu*.dll", "DotRecast*.dll", "Silk.NET*.dll", "CoreMathSharp*.dll", "MeitouClient.deps.json"
-    foreach ($p in $patterns) { Copy-Item (Join-Path $MeitouDir $p) $rt -Force }
+    foreach ($p in $patterns) { Copy-Item (Join-Path $checkOn $p) $rt -Force -ErrorAction SilentlyContinue }
     $stagedDll = Join-Path $stage "PZAWASDControl.dll"
-    & dotnet build (Join-Path $here "tools\check\check.csproj") -c Release -nologo "-p:MeitouDir=$MeitouDir" "-p:DcModDll=$stagedDll" -o (Join-Path $here "out\checkbin")
+    & dotnet build (Join-Path $here "tools\check\check.csproj") -c Release -nologo "-p:MeitouDir=$checkOn" "-p:DcModDll=$stagedDll" -o (Join-Path $here "out\checkbin")
     if ($LASTEXITCODE -ne 0) { throw "check tool build failed ($LASTEXITCODE)" }
     Copy-Item (Join-Path $here "out\checkbin\check.dll") $rt -Force
     Copy-Item $stagedDll $rt -Force

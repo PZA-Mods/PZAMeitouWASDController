@@ -248,7 +248,13 @@ public static class SquadWheel
 
     // ---------------------------------------------------------------- the dial (GameLoop.DrawInterface postfix)
     static FieldInfo? s_loopOverlay, s_uiPainter;
+    /// <summary>
+    /// The portrait atlas loader: UiPainter.LoadTexture up to Meitou 0.27.0; from 0.27.1-nightly.20261211 (f660c5e2c "Extract UiTextureStore")
+    /// UiPainter.Textures.LoadTexture. Optional: without it the squad dial draws without faces (2026-12-13: a hard requirement on the old place
+    /// hid every dial, the prompt strip and the on-screen keyboard on the new nightlies, the user's "WASD's menus are broken").
+    /// </summary>
     static MethodInfo? s_loadTexture;
+    static PropertyInfo? s_textures;
     internal static readonly Vector4 Back = new(0.07f, 0.06f, 0.05f, 0.80f), Hub = new(0.04f, 0.035f, 0.03f, 0.85f),
         Rim = new(0.69f, 0.65f, 0.55f, 0.85f), Seam = new(0.69f, 0.65f, 0.55f, 0.30f),
         Gold = new(0.91f, 0.71f, 0.35f, 1f), GoldWash = new(0.91f, 0.71f, 0.35f, 0.32f),
@@ -263,10 +269,18 @@ public static class SquadWheel
         s_uiPainter = AccessTools.Field(Access.PlayerInterface, "UiPainter");
         var painter = AccessTools.TypeByName("Meitou.Game.Rendering.Ui.UiPainter");
         s_loadTexture = painter is null ? null : AccessTools.Method(painter, "LoadTexture", [typeof(string)]);
-        if (draw is null || s_loopOverlay is null || s_uiPainter is null || s_loadTexture is null) return "squad wheel: drawing members missing, the dial stays hidden";
+        s_textures = null;
+        if (s_loadTexture is null && painter is not null && AccessTools.Property(painter, "Textures") is { } textures)
+        {
+            s_textures = textures;
+            s_loadTexture = AccessTools.Method(textures.PropertyType, "LoadTexture", [typeof(string)]);
+        }
+        if (draw is null || s_loopOverlay is null || s_uiPainter is null) return "squad wheel: drawing members missing, the dial stays hidden";
 
         h.Patch(draw, postfix: new HarmonyMethod(AccessTools.Method(typeof(SquadWheel), nameof(DrawInterfacePostfix))));
-        return "patched GameLoop.DrawInterface postfix (squad wheel)";
+        return s_loadTexture is null ? "patched GameLoop.DrawInterface postfix (squad wheel; no portrait loader found: the dial shows names without faces)"
+            : s_textures is null ? "patched GameLoop.DrawInterface postfix (squad wheel)"
+            : "patched GameLoop.DrawInterface postfix (squad wheel; faces through UiPainter.Textures)";
     }
 
     static void DrawInterfacePostfix(object __instance, object[] __args)
@@ -386,8 +400,9 @@ public static class SquadWheel
     static bool Faces(out SampledTexture texture, out float width, out float height)
     {
         texture = default; width = height = 0;
-        if (Driver.Player is not { } player || s_uiPainter!.GetValue(player) is not { } painter) return false;
-        if (s_loadTexture!.Invoke(painter, ["meitou:portraits"]) is not ITuple pair || pair[0] is not GpuTexture gpu || pair[1] is not SampledTexture sampled) return false;
+        if (s_loadTexture is null || Driver.Player is not { } player || s_uiPainter!.GetValue(player) is not { } painter) return false;
+        object? loader = s_textures is null ? painter : s_textures.GetValue(painter);
+        if (loader is null || s_loadTexture.Invoke(loader, ["meitou:portraits"]) is not ITuple pair || pair[0] is not GpuTexture gpu || pair[1] is not SampledTexture sampled) return false;
         texture = sampled;
         width = gpu.Desc.Width;
         height = gpu.Desc.Height;

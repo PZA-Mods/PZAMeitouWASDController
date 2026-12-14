@@ -24,7 +24,10 @@ public static class Access
     public static MethodInfo SessionTick = null!;
 
     /// <summary>PlayerInterface.Session (internal readonly field).</summary>
-    public static AccessTools.FieldRef<object, WorldSession> Session = null!;
+    /// A WorldSession field to Meitou 0.27.1-nightly.20261211.2, a ClientSession property after (PzaSession). A joined server's replica has no
+    /// WorldSession: null there, as an unset field was before (callers run inside their patches' try blocks).
+    public static WorldSession Session(object player) => s_session(player)!;
+    static PZA.MeitouUi.PzaSessionGetter s_session = null!;
     /// <summary>PlayerInterface.Follow { get; set; } (CharacterId?): the character the strategy camera follows.</summary>
     static PropertyInfo s_follow = null!;
     /// <summary>PlayerInterface.UiEditing { get; }: a text box has the keyboard.</summary>
@@ -47,11 +50,10 @@ public static class Access
 
         Steer = Need(AccessTools.Method(PlayerInterface, "Steer", [typeof(bool)]), "PlayerInterface.Steer(bool)", missing);
         Resolve = Need(AccessTools.Method(typeof(InputBindings), "Resolve", [typeof(TickInput)]), "InputBindings.Resolve(TickInput)", missing);
-        SessionTick = Need(AccessTools.Method(typeof(WorldSession), "Tick", Type.EmptyTypes), "WorldSession.Tick()", missing);
+        SessionTick = Need(PZA.MeitouUi.PzaSession.Tick(), "WorldSession.Tick()", missing); // ClientSession's on 0.27.1 nightlies
 
-        var sessionField = AccessTools.Field(PlayerInterface, "Session");
-        if (sessionField is null || sessionField.FieldType != typeof(WorldSession)) missing.Add("field PlayerInterface.Session");
-        else Session = AccessTools.FieldRefAccess<WorldSession>(PlayerInterface, "Session");
+        if (PZA.MeitouUi.PzaSession.Bind(PlayerInterface) is { } session) s_session = session;
+        else missing.Add("PlayerInterface.Session (" + PZA.MeitouUi.PzaSession.Shape(PlayerInterface) + ")");
 
         s_follow = AccessTools.Property(PlayerInterface, "Follow")!;
         if (s_follow is null || s_follow.PropertyType != typeof(CharacterId?) || !s_follow.CanWrite) missing.Add("property PlayerInterface.Follow");
