@@ -26,6 +26,8 @@ public static class Patches
             lines.Add("patched GameHost.MouseLook postfix");
             h.Patch(Access.PlaceSceneCameras, prefix: Hook(nameof(PlaceSceneCamerasPrefix)));
             lines.Add("patched GameLoop.PlaceSceneCameras prefix");
+            h.Patch(Access.MouseDownMethod, prefix: Hook(nameof(MouseDownPrefix)));
+            lines.Add("patched PlayerInterface.MouseDown prefix (a raised gun keeps the left press for the shot)");
             h.Patch(Access.MouseUp, prefix: Hook(nameof(MouseUpPrefix)), postfix: Hook(nameof(MouseUpPostfix)));
             lines.Add("patched PlayerInterface.MouseUp prefix postfix");
             h.Patch(Access.SelectMethod, prefix: Hook(nameof(SelectPrefix)));
@@ -38,6 +40,7 @@ public static class Patches
             lines.Add("patched ContextMenuWindow.ContextMenuRelease prefix");
             h.Patch(Access.HotkeyKey, prefix: Hook(nameof(HotkeyKeyPrefix)));
             lines.Add("patched GameHotkeys.Key prefix (Shift+F stays Follow Me, Shift+T stays the flight toggle, Shift+I the jump when it is the jump key)");
+            lines.Add(MenuAccess.PatchNative(h));
         }
         catch
         {
@@ -66,6 +69,7 @@ public static class Patches
     {
         try
         {
+            if (Driver.InJoinedGame()) return;   // a joined multiplayer game: the game's own input, untouched (0.12.2-test.7)
             Driver.OnResolve(input, __result);
         }
         catch (Exception e)
@@ -78,6 +82,7 @@ public static class Patches
     {
         try
         {
+            if (Driver.InJoinedGame()) return;
             if (Access.ScenarioHost(__instance) is { } host) Driver.OnFrame(host);
         }
         catch (Exception e)
@@ -90,6 +95,7 @@ public static class Patches
     {
         try
         {
+            if (Driver.SteppedAside) return;   // the game's own answer
             __result = Look.Answer(__result);
         }
         catch (Exception e)
@@ -102,7 +108,9 @@ public static class Patches
     {
         try
         {
+            Access.NoteLoop(__instance);
             Driver.Player ??= Access.LoopPlayer(__instance);   // the title has the player interface before any world (2026-11-20)
+            if (Driver.InJoinedGame()) return;
             Look.Frame(__instance);
             PadPointer.Frame(__instance);   // the controller's pointer in game windows
         }
@@ -116,6 +124,7 @@ public static class Patches
     {
         try
         {
+            if (Driver.SteppedAside) return;
             Clicks.LeftUpStarts(__instance, (int)button, p);
         }
         catch (Exception e)
@@ -126,10 +135,26 @@ public static class Patches
 
     static void MouseUpPostfix() => Clicks.LeftUpEnds();
 
+    static bool MouseDownPrefix(object __instance, global::Meitou.Game.Host.Input.MouseButton button, System.Numerics.Vector2 p, ref bool __result)
+    {
+        try
+        {
+            if (Driver.SteppedAside || Clicks.AllowLeftDown(__instance, (int)button, p)) return true;
+            __result = true;   // taken: the camera input does not see it either
+            return false;
+        }
+        catch (Exception e)
+        {
+            Log.Exception("MouseDown prefix", e);
+            return true;
+        }
+    }
+
     static bool SelectPrefix(object __instance, IReadOnlyList<global::Meitou.Simulation.CharacterId> ids)
     {
         try
         {
+            if (Driver.SteppedAside) return true;
             return Clicks.AllowSelect(__instance, ids);
         }
         catch (Exception e)
@@ -143,6 +168,7 @@ public static class Patches
     {
         try
         {
+            if (Driver.SteppedAside) return true;
             return Clicks.RightDown(__instance, ref p);
         }
         catch (Exception e)
@@ -156,6 +182,7 @@ public static class Patches
     {
         try
         {
+            if (Driver.SteppedAside) return;
             Clicks.RightDownEnds(__instance);
         }
         catch (Exception e)
@@ -189,14 +216,15 @@ public static class Patches
     /// and ignores the whole fact we have Shift pressed") while WASD is on and flight is on; Shift+I while it is the jump key (2026-12-10). Pure: the check and the fuzzer.
     /// </summary>
     public static bool SwallowGameHotkey(bool on, bool shift, Key key, bool freeCamera, bool flightOn, bool jumpOnShiftI = false) =>
-        on && shift && (key == Key.F && !freeCamera || key == Key.T && flightOn || key == Key.I && jumpOnShiftI);
+        shift && (key == Key.F && !freeCamera || on && (key == Key.T && flightOn || key == Key.I && jumpOnShiftI));
 
     /// <summary>Skip Meitou's hotkey for a Shift+letter WASD uses (SwallowGameHotkey).</summary>
     static bool HotkeyKeyPrefix(Key key, bool shift)
     {
         try
         {
-            bool free = Driver.Player is not null && Access.Session(Driver.Player).Camera.IsFree;
+            if (Driver.InJoinedGame()) return true;   // a joined multiplayer game without net shim: the game's hotkeys as they are
+            bool free = Driver.Player is not null && Access.View(Driver.Player)?.Camera.IsFree == true;
             bool jumpI = Driver.JumpOn && Driver.JumpChord(Driver.Settings.JumpKey) == (Key.I, false);   // Shift+I jumps, not the inventory
             if (SwallowGameHotkey(Driver.On, shift, key, free, Driver.FlightOn, jumpI))
             {
@@ -218,7 +246,11 @@ public static class Patches
     {
         try
         {
-            if (__instance is WorldSession session) Driver.OnTick(session);
+            if (SessionView.Of(__instance) is { } sv && sv.Usable)
+            {
+                Driver.OnTick(sv);
+                StrafeHost.EndTick(sv);   // a tick that steered nobody on foot lets the strafe go
+            }
         }
         catch (Exception e)
         {

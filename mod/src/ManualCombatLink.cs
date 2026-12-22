@@ -402,7 +402,7 @@ public static class ManualCombatLink
         }
 
         // 8. RT: Melee Attack (hold to ready, flick to re-aim, release to strike) OR Crossbow Fire / Reload.
-        bool rtDown = pad.Down(PadButton.RightTrigger);
+        bool rtDown = pad.Down(PadButton.RightTrigger) && !CatsLink.Aiming;   // CATS aiming (LT held): RT is its commit
         if (Ranged)
         {
             if (Empty)
@@ -416,14 +416,14 @@ public static class ManualCombatLink
                     Counters.Add(rtDown ? "mc.pad.reload_on" : "mc.pad.reload_off");
                 }
             }
-            else if (Pad.WasPressed(PadButton.RightTrigger))
+            else if (Pad.WasPressed(PadButton.RightTrigger) && !CatsLink.Aiming)
             {
                 FireCrossbow(player, session, id);
             }
         }
         else
         {
-            if (Pad.WasPressed(PadButton.RightTrigger))
+            if (Pad.WasPressed(PadButton.RightTrigger) && !CatsLink.Aiming)
             {
                 var cmd = s_ctorAttack?.Invoke([id, aim, look]);
                 s_attackHeld?.SetValue(cmd, true);

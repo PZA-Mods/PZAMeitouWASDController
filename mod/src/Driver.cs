@@ -75,22 +75,42 @@ public static class Driver
         bool ctrl = input.IsDown(Key.LeftControl) || input.IsDown(Key.RightControl);
         bool alt = input.IsDown(Key.LeftAlt) || input.IsDown(Key.RightAlt);
         bool plain = !editing && !ctrl && !alt && !shift;
-        if (!editing && Player is not null && Keys.Capture(input, Access.Session(Player).Bindings)) return;   // the window's Keys tab waits for a key
+        var sv = Player is null ? null : Access.View(Player);
+        if (!editing && sv?.Bindings is { } capBindings && Keys.Capture(input, capBindings)) return;   // the window's Keys tab waits for a key
         if (plain && input.WasPressed(Keys.Of(KeyAction.Toggle))) Toggle(Keys.Of(KeyAction.Toggle).ToString());
         var pad = Player is null ? PadState.None : Pad.Read();
         Prompts.Note(pad);
         if (pad.Connected && Pad.WasPressed(PadButton.View)) Toggle("pad");
-        if (PadHighlight && (!pad.Connected || !On)) SetHighlight(Player is null ? null : Access.Session(Player), false);
+        if (PadHighlight && (!pad.Connected || !On)) SetHighlight(sv, false);
         ReleaseLost(pad);   // before anything below can skip the pad: what it no longer holds is let go
         if (!pad.Connected) FrontendNow = false;   // a pad disconnected on the title must not leave Look.WindowOpen stuck true
-        if (Player is not null) ManualCombatLink.Sync(Access.Session(Player));
+        if (sv?.Local is { } mws) ManualCombatLink.Sync(mws);
         if (pad.Connected && Player is not null && FrontendPad(pad)) return;   // the title menu and its screens (2026-11-20), on or off
+        // Shift+F: toggle Follow Me for the active squad, WASD on or off (Jorin 2026-12-20; not in Free Camera, where F flies down; GameHotkeys.Key prefix skips FocusCharacter)
+        if (shift && !ctrl && !alt && input.WasPressed(Key.F) && (sv is null || !sv.Camera.IsFree)) s_followPressed = true;
         if (!On) return;
 
         s_takePressed = plain && input.WasPressed(Keys.Of(KeyAction.Take));
-        // PZA's Air Combat's Gun view (AirCombatLink, 2026-12-04): left mouse (the pointer pinned) or RT fires, Shift+Enter or B leaves the gun
+        // Stobe's Foundry's Gun view (AirCombatLink, 2026-12-04): left mouse (the pointer pinned) or RT fires, Shift+Enter or B leaves the gun
         // (Shift+Enter since 0.12.1: Shift+O is LEAF on Meitou's window key; user 2026-12-10 "Shift+O is the LEAF Menu so now this conflicts")
-        if (AirCombatLink.GunActive)
+        // Stobe's Foundry's Scrap Carbine (CarbineLink, 2026-12-12): a left press or RT press fires one round; the right button or LT held aims
+        // down the sights. Read every frame (the sights ease in and out); its buttons are its own only while it is up (CarbineLink.Active)
+        // Read held mouse buttons live from the window's mouse here too: GameLoop runs DoEvents -> AdvanceWorld (this tick) -> PlaceSceneCameras,
+        // so waiting for Look.Frame leaves RawRight stale (false) on the press frame and immediately cancels RightFromNormal.
+        if (TestHook.ForceRight is { } forcedRight) CarbineLink.RawRight = forcedRight;
+        else if (Access.RawButtonDownNow("Right") is { } rawRight) CarbineLink.RawRight = rawRight;
+        if (Access.RawButtonDownNow("Left") is { } rawLeft) CarbineLink.RawLeft = rawLeft;
+        if (Access.RawButtonDownNow("Middle") is { } rawMiddle) CatsLink.RawMiddle = rawMiddle;
+        CarbineLink.Input(Look.On, editing, input.WasPressed(MouseButton.Left), input.IsDown(MouseButton.Right),
+            pad.Connected && Pad.WasPressed(PadButton.RightTrigger), pad.Connected && pad.Down(PadButton.LeftTrigger),
+            input.IsDown(MouseButton.Left), pad.Connected && pad.Down(PadButton.RightTrigger));
+        // PZA's CATS aim to call (CatsApi v3, 2026-12-15, the user's pick "Yes, build it"): in the close views LT, the middle mouse button or
+        // the Scrap Carbine's sights aim; the crosshair's pixel goes to CATS each frame. Nothing while a dial or a text box has the input.
+        bool catsClose = Views.Current is View.Shoulder or View.First && !editing && !SquadWheel.IsOpen && !ScreenWheel.IsOpen && !OrdersDial.IsOpen;
+        bool catsWant = catsClose && CatsLink.HasAim && (CarbineLink.Active ? CarbineLink.AdsNow
+            : pad.Connected && pad.Down(PadButton.LeftTrigger) || CatsLink.RawMiddle == true);
+        if (Player is { } catsPlayer) CatsLink.AimFrame(catsWant, Access.Pointer(catsPlayer));
+        if (AirCombatLink.GunHand)
         {
             AirCombatLink.Input(Look.On, editing, input.IsDown(MouseButton.Left), pad.Connected && pad.Down(PadButton.RightTrigger));
             if (shift && !ctrl && !alt && input.WasPressed(Key.Enter)) AirCombatLink.LeavePressed = true;
@@ -113,27 +133,57 @@ public static class Driver
         bool shoulder = plain && input.WasPressed(Keys.Of(KeyAction.Shoulder)), first = plain && input.WasPressed(Keys.Of(KeyAction.First));
         if (shoulder || first) Views.Set(Views.Next(Views.Current, new ViewInput(shoulder, first)), ShowNotice);
 
-        if (Player is not null && Access.Session(Player).Camera.IsFree)
+        if (sv is not null && sv.Camera.IsFree)
         {
             Counters.Add("skip.free_camera");
             return;
         }
 
-        // Shift+F: toggle Follow Me for the active squad (not in Free Camera, where F flies down; GameHotkeys.Key prefix skips FocusCharacter)
-        if (shift && !ctrl && !alt && input.WasPressed(Key.F)) s_followPressed = true;
-
         float fwd = editing ? 0 : (state.Held(Act.MoveForward) ? 1 : 0) - (state.Held(Act.MoveBack) ? 1 : 0);
         float right = editing ? 0 : (state.Held(Act.MoveRight) ? 1 : 0) - (state.Held(Act.MoveLeft) ? 1 : 0);
         s_intent = new Vector2(right, fwd);   // typing W A S D never steers
+        if (!editing) KeysWithoutMoves(input, s_intent != Vector2.Zero, ctrl, alt, shift);
 
         foreach (var a in MoveActions)
         {
             if (state.Held(a) || state.Pressed(a) || state.Released(a)) Access.SetAction(state, a, false, false, false);
         }
 
-        if (Player is null) return;   // no world yet (the title screen, the offline check)
-        if (pad.Connected) ApplyPad(pad, Access.Session(Player), state);
-        Look.Turn(Access.Session(Player), state);
+        if (sv is null) return;   // no world yet (the title screen, the offline check)
+        if (pad.Connected) ApplyPad(pad, sv, state);
+        Look.Turn(sv, state);
+    }
+
+    /// <summary>Control ticks in a row with a W A S D key down and no move action held (KeysWithoutMoves).</summary>
+    static int s_keysNoMoveTicks;
+
+    /// <summary>
+    /// Play test 2026-12-13 ("I can't WASD?"): for ~25 s no move order and almost no mouse look reached the mod, with no skip of its own
+    /// counted, so the log could not say whether the keys reached the game at all. Counts and logs (once a stretch, after half a second) a
+    /// W A S D key the game sees down while none of the four move actions is held, with the modifiers and mouse buttons held with it; a log
+    /// with neither this nor order.move says the keys never reached the window (another program, or Steam's desktop controller layout).
+    /// </summary>
+    static void KeysWithoutMoves(TickInput input, bool moves, bool ctrl, bool alt, bool shift)
+    {
+        if (moves || (!input.IsDown(Key.W) && !input.IsDown(Key.A) && !input.IsDown(Key.S) && !input.IsDown(Key.D)))
+        {
+            s_keysNoMoveTicks = 0;
+            return;
+        }
+
+        Counters.Add("skip.keys_not_moves");
+        if (++s_keysNoMoveTicks != 15) return;   // half a second at the 30 Hz control tick, then once until the keys or the moves change
+
+        var down = new List<string>(4);
+        foreach (var k in (ReadOnlySpan<Key>)[Key.W, Key.A, Key.S, Key.D]) if (input.IsDown(k)) down.Add(k.ToString());
+
+        var with = new List<string>();
+        if (ctrl) with.Add("Ctrl");
+        if (alt) with.Add("Alt");
+        if (shift) with.Add("Shift");
+        if (input.IsDown(MouseButton.Left)) with.Add("left mouse");
+        if (input.IsDown(MouseButton.Right)) with.Add("right mouse");
+        Log.Line(Strings.Format("log.keys_not_moves", string.Join("+", down), with.Count == 0 ? "nothing" : string.Join(", ", with)));
     }
 
     #region Game controller (docs/controller-design.md)
@@ -144,7 +194,7 @@ public static class Driver
 
     /// <summary>The pad's part of a control tick (WASD Control on, no text box, no free camera): the left stick steers when no key does, the
     /// right stick turns and tilts the rig, the buttons press Meitou's own actions (docs/controller-design.md "Proposed layout").</summary>
-    static void ApplyPad(PadState pad, WorldSession session, ActionState state)
+    static void ApplyPad(PadState pad, SessionView session, ActionState state)
     {
         float dt = PadSeconds();
         if (s_intent == Vector2.Zero && pad.Left != Vector2.Zero)
@@ -175,8 +225,8 @@ public static class Driver
         if (pad.Right != Vector2.Zero) Counters.Add("pad.look");
 
         SafeExtra.Refresh(Player!);   // the target line under the crosshair (0.10)
-        // Fight Mode (ManualCombatLink): when ManualCombat is live in a fight and no window/menu/dial is open, the pad drives attack/block/dodge/target/footwork directly.
-        bool mcFight = ManualCombatLink.Live && !window && !menuNow && !BuildPad.On && !ConversationPad.Open(session);
+        // Fight Mode (ManualCombatLink / SoulsCombatLink): when live in a fight and no window/menu/dial is open, the pad drives combat directly.
+        bool mcFight = session.Local is not null && (ManualCombatLink.Live || SoulsCombatLink.Live) && !window && !menuNow && !BuildPad.On && !ConversationPad.Open(session);
         if (!mcFight) PadR3(session);   // before the menu's early return, so a release is never lost and a look back never sticks
         // the Esc menu and its save / load screens (user 2026-11-20): the D-pad and left stick walk it, a name box gets the controller keyboard
         if (MenuNav.Applies(Access.OpenScreens(Player!)))
@@ -208,7 +258,7 @@ public static class Driver
         }
         // PZA's CATS (CatsLink; the user, 2026-11-20: "LT + RB works"): LT + RB opens called strikes on the target nearest the crosshair
         // (CATS's Shift+N); while picking it plays the plan. That RB press is CATS's until it is let go: no squad switch, no squad wheel.
-        if ((mayDial || CatsLink.Picking) && !s_catsRb && CatsRules.Opens(pad.Down(PadButton.LeftTrigger), Pad.WasPressed(PadButton.RightBumper),
+        if (!CatsLink.HasAim && (mayDial || CatsLink.Picking) && !s_catsRb && CatsRules.Opens(pad.Down(PadButton.LeftTrigger), Pad.WasPressed(PadButton.RightBumper),
                 SquadWheel.IsOpen || OrdersDial.IsOpen || OrdersDial.Chord.Active) && CatsLink.Available)
         {
             bool playing = CatsLink.Picking;
@@ -217,6 +267,13 @@ public static class Driver
         // PZA's CATS v2 (the user, 2026-11-21: "need joypad to be able to select the body parts too"): while picking, D-pad moves between
         // body parts, A queues, X undoes, Y next target; the right stick keeps the pointer for the panel's buttons
         if (s_catsA && !pad.Down(PadButton.South)) s_catsA = false;
+        // CatsApi v3 while aiming: D-pad up / down step the lit part (-1 towards the head), RT commits a swing (melee; the carbine's RT fires)
+        if (CatsLink.Aiming)
+        {
+            if (Pad.WasPressed(PadButton.DPadUp)) CatsLink.Step(-1);
+            if (Pad.WasPressed(PadButton.DPadDown)) CatsLink.Step(1);
+            if (Pad.WasPressed(PadButton.RightTrigger) && !CarbineLink.Active) CatsLink.Commit();
+        }
         if (CatsLink.Picking && CatsLink.HasPad && CatsRules.PadInput(Pad.WasPressed(PadButton.DPadUp), Pad.WasPressed(PadButton.DPadDown),
                 Pad.WasPressed(PadButton.DPadLeft), Pad.WasPressed(PadButton.DPadRight), Pad.WasPressed(PadButton.South),
                 Pad.WasPressed(PadButton.West), Pad.WasPressed(PadButton.North)) is { } catsInput && CatsLink.Pad(catsInput))
@@ -234,7 +291,7 @@ public static class Driver
         if (DialRules.OrdersHasPad(chord, OrdersDial.IsOpen))   // open: the release of both bumpers on one tick still reaches it (DialRules)
         {
             SquadWheel.Abort();
-            ScreenWheel.Dial.Abort();
+            ScreenWheel.Abort();
             OrdersDial.Pad(Player!, pad, mayDial);
             return;   // the chord has the pad (the dial, or the bumpers still held after a pick)
         }
@@ -265,7 +322,7 @@ public static class Driver
         if (mayDial && !mcReloading && Pad.WasPressed(PadButton.South))
         {
             // While flying or tumbling, tapping A switches to Glider / recovers without being stolen by SafeExtra below.
-            if (IsFlyingNow || TumbleSystem.Tumbling is not null) s_jumpPressed = true;
+            if (IsFlyingNow || IsTumblingNow) s_jumpPressed = true;
             // a safe action only when there is one (play test 2026-11-20, after a fight: the pointer or crosshair on a body or a person with no
             // safe option took A, said "nothing to do", and the character never jumped; headless run: 3 of 3 A presses went to extra.none.person)
             else if (JumpOn && JumpRules.APress(SafeExtra.Verb is not null) == TapResult.Jump) s_jumpPressed = true;
@@ -273,7 +330,7 @@ public static class Driver
         }
         // Hold A (350 ms) on pad: ignite/toggle Controlled Flight cleanly without clashing with tap A (Jump / Glider).
         if (mayDial && !mcReloading && FlightOn && pad.Down(PadButton.South)
-            && (SafeExtra.Verb is null || IsFlyingNow || IsGlidingNow || TumbleSystem.Tumbling is not null))
+            && (SafeExtra.Verb is null || IsFlyingNow || IsGlidingNow || IsTumblingNow))
         {
             if (s_aHoldSince < 0) s_aHoldSince = Environment.TickCount64;
             else if (!s_aHoldFired && Environment.TickCount64 - s_aHoldSince >= 350)
@@ -288,7 +345,14 @@ public static class Driver
 
         if (!window) PadViews(pad);   // Y / X switch views only outside windows (in a PZA window they are its own; play test 2026-11-20)
         PadHotkeys(session);
-        if (ManualCombatLink.StepPad(Player!, pad, session, window || menuNow || BuildPad.On || ConversationPad.Open(session)))
+        bool padBlocked = window || menuNow || BuildPad.On || ConversationPad.Open(session);
+        if (session.Local is { } sws && SoulsCombatLink.StepPad(Player!, pad, sws, padBlocked))
+        {
+            SetHighlight(session, false);
+            PadControlTick(rig, state, window);
+            return;
+        }
+        if (session.Local is { } mws && ManualCombatLink.StepPad(Player!, pad, mws, padBlocked))
         {
             SetHighlight(session, false);   // never hold Alt in Fight Mode (LeftAlt disables ManualCombat clicks/aim)
             PadControlTick(rig, state, window);
@@ -312,7 +376,7 @@ public static class Driver
         try
         {
             var open = Access.OpenScreens(Player!);
-            bool playerInWorld = Access.Session(Player!).CurrentSnapshot?.Characters.Any(c => c.IsPlayer) ?? false;
+            bool playerInWorld = Access.View(Player!)?.CurrentSnapshot?.Characters.Any(c => c.IsPlayer) ?? false;
             frontend = Look.Frontend(open, playerInWorld);
         }
         catch (Exception)
@@ -351,12 +415,17 @@ public static class Driver
         return dt;
     }
 
-    /// <summary>Top face button: over-the-shoulder (as Z); left face button: first person (as N). LT+X is ManualCombat's swap when it has a crossbow.</summary>
+    /// <summary>Top face button (Y): cycles camera views (Normal -> Over-the-shoulder -> First person). Left face button (X): toggles Inventory (LT+X is ManualCombat's swap when it has a crossbow).</summary>
     static void PadViews(PadState pad)
     {
         bool north = Pad.WasPressed(PadButton.North);
         bool west = Pad.WasPressed(PadButton.West) && !(pad.Down(PadButton.LeftTrigger) && ManualCombatLink.Active && ManualCombatLink.HasCrossbow);
-        if (north || west) Views.Set(Views.Next(Views.Current, new ViewInput(north, west)), ShowNotice);
+        if (north) Views.Set(Views.Cycle(Views.Current), ShowNotice);
+        if (west && Player is not null)
+        {
+            Access.UiAction(Player, "inventory");
+            Counters.Add("pad.inventory");
+        }
     }
 
     /// <summary>The pad's mouse buttons at the pointer (in a view, the crosshair): the bottom face button is the right button (interact:
@@ -409,7 +478,9 @@ public static class Driver
         foreach (var (button, mouse) in PadMouse)
         {
             if (button == PadButton.RightTrigger && IsFlyingNow) continue;   // RT climbs while flying; never fire ground interact
-            if (AirCombatLink.GunActive) continue;   // on a flak gun RT fires and B leaves it (AirCombatLink)
+            if (AirCombatLink.GunHand) continue;   // on a flak gun RT fires and B leaves it (AirCombatLink)
+            if (CarbineLink.Active && button == PadButton.RightTrigger) continue;   // the Scrap Carbine up: RT fires it (CarbineLink)
+            if (CatsLink.Aiming && button == PadButton.RightTrigger) continue;   // CATS aiming: RT commits the swing (above)
             bool closing = button == PadButton.East && s_eastClosed;
             if (Pad.WasPressed(button) && !closing)
             {
@@ -486,7 +557,8 @@ public static class Driver
         if (Player is null) return;
         try
         {
-            var session = Access.Session(Player);
+            var session = Access.View(Player);
+            if (session is null) return;
             if (PadHighlight && !pad.Down(PadButton.LeftTrigger))
             {
                 SetHighlight(session, false);
@@ -527,7 +599,7 @@ public static class Driver
                 s_eastClosed = false;
                 Counters.Add("pad.release_lost.b_closed");
             }
-            if (!pad.Connected || !On || !ManualCombatLink.Live) ManualCombatLink.ReleasePadState(session);
+            if (session.Local is { } mws && (!pad.Connected || !On || !ManualCombatLink.Live)) ManualCombatLink.ReleasePadState(mws);
         }
         catch (Exception e)
         {
@@ -551,7 +623,7 @@ public static class Driver
 
     /// <summary>Buttons that press a game hotkey: the key this install binds to the action (controls.cfg or Meitou's default), through the
     /// game's own GameHotkeys, so the pad does exactly what the keyboard does. An unbound action is counted, never guessed.</summary>
-    static void PadHotkeys(WorldSession session)
+    static void PadHotkeys(SessionView session)
     {
         foreach (var (button, action) in PadGameKeys)
         {
@@ -565,13 +637,13 @@ public static class Driver
     /// <summary>Presses a game action now (the dials' slices).</summary>
     internal static void Press(InputAction action)
     {
-        if (Player is { } p) PressGame(Access.Session(p), action);
+        if (Player is { } p && Access.View(p) is { } sv) PressGame(sv, action);
     }
 
     /// <summary>Presses the key this install binds to a game action, through the game's own GameHotkeys; an unbound action is counted.</summary>
-    static void PressGame(WorldSession session, InputAction action)
+    static void PressGame(SessionView session, InputAction action)
     {
-        var key = session.Bindings.Get(action).FirstOrDefault(b => !b.IsMouse);
+        var key = session.Bindings is { } b ? b.Get(action).FirstOrDefault(x => !x.IsMouse) : default;
         if (key == default)
         {
             Counters.Add("pad.unbound." + action);
@@ -592,14 +664,14 @@ public static class Driver
     /// 2026-11-17: "ZR should actually probably do what A does. A should be the button to attack a hostile"; the stop moved from ZL + ZR to
     /// ZL + B (ZL + interact had been loot / steal since 0.8.1).
     /// </summary>
-    static void PadTriggers(PadState pad, WorldSession session)
+    static void PadTriggers(PadState pad, SessionView session)
     {
         if (IsFlyingNow)
         {
             SetHighlight(session, false);   // LT descends while flying; never flash item highlights
             return;
         }
-        bool zl = pad.Down(PadButton.LeftTrigger);
+        bool zl = pad.Down(PadButton.LeftTrigger) && !CatsLink.Aiming;   // LT is CATS's aim while it aims: no highlight, loot or stop combos
         SetHighlight(session, zl);
 
         if (zl && Pad.WasPressed(PadButton.East))
@@ -616,30 +688,31 @@ public static class Driver
     /// The squad dial's FOLLOW ME: the rest of the dial's squad follows the controlled character (Meitou's FollowOrder, as the right-click
     /// menu's Follow gives it).
     /// </summary>
-    static void FollowMe(WorldSession session)
+    static void FollowMe(SessionView session)
     {
-        if (s_controlled is not { } leader) { Counters.Add("follow.no_leader"); return; }
+        var leaderId = s_controlled ?? session.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Selected && c.IsPlayer)?.Id;
+        if (leaderId is not { } leader) { Counters.Add("follow.no_leader"); return; }
 
         var live = Player is not null ? Access.SquadBarMembers(Player).Select(c => c.Id).ToArray() : [];
         var squad = live.Length > 0 ? live : SquadWheel.Members;
         var others = squad.Where(i => i != leader).ToArray();
         if (others.Length == 0) { Counters.Add("follow.alone"); return; }
 
-        long tick = session.World.Tick;
+        long tick = session.Tick;
         if (FollowingNow(leader))
         {
             // Chosen again while the squad follows this leader: they stop (user, 2026-11-17: "selecting again from radial menu should turn it
             // off and the character being followed should say 'Stop following!'"). Meitou's stop clears a follow order (PlayerSystem.Stop).
-            session.World.Commands.Enqueue(new StopCommand(others) { Tick = tick });
-            session.World.Commands.Enqueue(new BarkCommand(leader, Strings.Get("bark.stop_following")) { Tick = tick });
+            session.Enqueue(new StopCommand(others) { Tick = tick });
+            session.Enqueue(new BarkCommand(leader, Strings.Get("bark.stop_following")) { Tick = tick });
             s_followLeader = null;
             Counters.Add("follow.stopped");
             return;
         }
 
-        session.World.Commands.Enqueue(new global::Meitou.Simulation.FollowOrder(others, leader) { Tick = tick });
+        session.Enqueue(new global::Meitou.Simulation.FollowOrder(others, leader) { Tick = tick });
         // the leader says it (user, 2026-11-17: "should make the selected character say 'Follow me!' with a text bubble over their head")
-        session.World.Commands.Enqueue(new BarkCommand(leader, Strings.Get("bark.follow_me")) { Tick = tick });
+        session.Enqueue(new BarkCommand(leader, Strings.Get("bark.follow_me")) { Tick = tick });
         s_followLeader = leader;
         Counters.Add("follow.me");
         Log.Line(Strings.Format("log.follow_me", others.Length));
@@ -655,28 +728,30 @@ public static class Driver
     /// The squad dial's SQUAD PACE: Meitou's group speed for the dial's squad (everyone at the slowest member), or off again (full run).
     /// One RunSpeedCommand for them all, the controlled character first: every one takes the first one's new mode (Orders.cs, RunSpeedCommand).
     /// </summary>
-    static void ToggleSquadPace(WorldSession session)
+    static void ToggleSquadPace(SessionView session)
     {
         var ids = SquadWheel.Members;
         if (ids.Count == 0) return;
 
         var first = s_controlled is { } c && ids.Contains(c) ? c : ids[0];
-        if (session.CurrentSnapshot.Characters.FirstOrDefault(x => x.Id == first) is not { } lead) return;
+        if (session.CurrentSnapshot?.Characters.FirstOrDefault(x => x.Id == first) is not { } lead) return;
 
         byte group = global::Meitou.Simulation.Movement.SpeedMode.Group, free = global::Meitou.Simulation.Movement.SpeedMode.Free;
         byte want = lead.RunSpeed == group ? free : group;
         CharacterId[] order = [first, .. ids.Where(i => i != first)];
-        session.World.Commands.Enqueue(new global::Meitou.Simulation.Player.RunSpeedCommand(order, StickSpeed.Step(lead.RunSpeed, want)) { Tick = session.World.Tick });
+        session.Enqueue(new global::Meitou.Simulation.Player.RunSpeedCommand(order, StickSpeed.Step(lead.RunSpeed, want)) { Tick = session.Tick });
         Counters.Add(want == group ? "pace.on" : "pace.off");
     }
 
     /// <summary>Holds or lets go of the game's highlight key (Alt) for the pad, on the input the control tick reads (InputState.SetKey).</summary>
-    public static void SetHighlight(WorldSession? session, bool on)
+    public static void SetHighlight(WorldSession? session, bool on) => SetHighlight(SessionView.Of(session), on);
+
+    public static void SetHighlight(SessionView? session, bool on)
     {
         if (on == PadHighlight || session is null) return;
 
         PadHighlight = on;
-        session.Input.SetKey(Key.LeftAlt, on);
+        session.Input?.SetKey(Key.LeftAlt, on);
         Counters.Add(on ? "pad.highlight_on" : "pad.highlight_off");
     }
 
@@ -691,11 +766,12 @@ public static class Driver
     /// R3 (play test 2026-11-17: "doesn't look behind, seems to just look straight forward"): a tap snaps the camera behind the character as
     /// before; held, the view turns round to look back (GTA's look-behind) until it is let go, and W A S D / the stick keep their way meanwhile.
     /// </summary>
-    static void PadR3(WorldSession session)
+    static void PadR3(SessionView session)
     {
         var rig = session.Camera.Strategy;
         long now = Environment.TickCount64;
         if (Pad.WasPressed(PadButton.RightStick) && Dive(session)) return;   // R3 mid-jump: the dive, no look back or camera snap
+        if (Pad.WasPressed(PadButton.RightStick) && CatsLink.Aiming && CatsLink.Next()) return;   // CATS aiming: the next target
         if (Pad.WasPressed(PadButton.RightStick)) s_r3Since = now;
 
         if (s_r3Since >= 0 && s_lookBack == 0 && now - s_r3Since >= LookBackHoldMs && !Pad.WasReleased(PadButton.RightStick))
@@ -719,11 +795,11 @@ public static class Driver
 
     /// <summary>R3 while a jump plays (GTA's dive): a tumble thrown forward along the character's facing (LedgeRules.DivePush). Needs the jump
     /// on and the ledge patch (TumbleSystem's ragdoll); false when it does not apply, and R3 keeps its look-back / camera-behind meaning.</summary>
-    static bool Dive(WorldSession session)
+    static bool Dive(SessionView session)
     {
         if (!JumpOn || !LedgePatch.Installed || s_controlled is not { } id) return false;
-        if (!JumpSystem.Jumping(session.World, id, session.World.Tick)) return false;
-        if (session.CurrentSnapshot.Characters.FirstOrDefault(c => c.Id == id) is not { } lead) return false;
+        if (!session.IsJumping(id)) return false;
+        if (session.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Id == id) is not { } lead) return false;
 
         var facing = JumpRules.Facing(lead.Yaw);
         Counters.Add("jump.dive");
@@ -735,12 +811,12 @@ public static class Driver
 
     /// <summary>R3 tap: the camera turns to look where the steered character faces (GTA style). Meitou's character yaw faces (sin, cos) on the
     /// ground (AiSystem, CarrySystem: Yaw = Atan2(dx, dz)); the camera looks along (-sin, -cos) of its own yaw, so behind = yaw + pi.</summary>
-    static void CameraBehind(WorldSession session)
+    static void CameraBehind(SessionView session)
     {
         // the game's own focus on the selected character first (user 2026-11-20: "how do we focus the character we have selected?"; Meitou's
         // FocusCharacter, F on the keyboard)
         PressGame(session, Act.FocusCharacter);
-        if (s_controlled is not { } id || session.CurrentSnapshot.Characters.FirstOrDefault(c => c.Id == id) is not { } lead)
+        if (s_controlled is not { } id || session.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Id == id) is not { } lead)
         {
             Counters.Add("pad.behind_no_character");
             return;
@@ -776,13 +852,13 @@ public static class Driver
         if (!BuildPad.On && !s_pzaWindowTop && !(CatsLink.Picking && CatsLink.HasPad))   // in build mode the D-pad is height, slope and floor (BuildPad); in a PZA window its buttons (MenuNav)
         {
             // D-pad up / down zoom, except with a window open (a PZA window's list, a trade: the camera stays; play test 2026-11-20)
-            if (!window && Pad.WasPressed(PadButton.DPadUp)) rig.Zoom(1);
-            if (!window && Pad.WasPressed(PadButton.DPadDown)) rig.Zoom(-1);
+            if (!window && !CatsLink.Aiming && Pad.WasPressed(PadButton.DPadUp)) rig.Zoom(1);   // CATS aiming: the D-pad steps the part
+            if (!window && !CatsLink.Aiming && Pad.WasPressed(PadButton.DPadDown)) rig.Zoom(-1);
             // D-pad left / right: Meitou's speeds, with slow motion one step below 1x (0.10.2, DpadSlow)
             foreach (var (button, left) in new[] { (PadButton.DPadLeft, true), (PadButton.DPadRight, false) })
             {
                 if (!Pad.WasPressed(button) || Player is null) continue;
-                if (DpadSlow.Press(left, Access.Session(Player).Simulation, ShowNotice) is { } meitou) Press(state, meitou);
+                if (Access.View(Player) is { } sv && DpadSlow.Press(left, sv.Simulation, ShowNotice) is { } meitou) Press(state, meitou);
             }
         }
         // Menu / +: a tap pauses (on its release); held MenuHoldMs it opens the game's Esc menu instead (the user, 2026-11-17: "if you HOLD
@@ -818,7 +894,7 @@ public static class Driver
     {
         On = !On;
         Counters.Add(On ? "toggle.on" : "toggle.off");
-        if (!On) StopIfMoving(Player is null ? null : Access.Session(Player), "toggle off");
+        if (!On) StopIfMoving(Player is null ? null : Access.View(Player), "toggle off");
         if (!On) ViewLens.Release("off");
         if (!On) Views.Current = View.Normal;   // the views belong to WASD Control: off gives the camera back whole
         s_controlled = null;
@@ -841,6 +917,48 @@ public static class Driver
         Counters.Add("notice.shown");
     }
 
+    /// <summary>In a joined multiplayer game this frame (Access.Joined; set by <see cref="InJoinedGame"/>).</summary>
+    public static bool JoinedNow { get; private set; }
+    /// <summary>True only when joined in multiplayer WITHOUT the Meitou API 9 net shim (so WASD steps aside).</summary>
+    public static bool SteppedAside => JoinedNow && !NetLink.Active;
+    static bool s_joinedSaid;
+
+    /// <summary>
+    /// The multiplayer gate: when joined to a server WITH the net shim active (Meitou 0.27.1+ / 0.28.0+), WASD stays active and routes
+    /// commands through ClientSession.Enqueue; without the net shim (Meitou 0.20.1-0.27.0), it steps aside cleanly and leaves input alone.
+    /// </summary>
+    public static bool InJoinedGame()
+    {
+        bool joined = Access.Joined(Player);
+        JoinedNow = joined;
+        if (!joined)
+        {
+            if (s_joinedSaid && Player is not null && Access.View(Player)?.Local is not null) s_joinedSaid = false;   // a single player world again
+            return false;
+        }
+
+        if (NetLink.Active)
+        {
+            if (!s_joinedSaid)
+            {
+                s_joinedSaid = true;
+                Log.Line("WASD: multiplayer active via net shim");
+            }
+            return false;
+        }
+
+        Counters.Add("skip.multiplayer");
+        if (s_joinedSaid) return true;
+
+        s_joinedSaid = true;
+        Views.Current = View.Normal;   // nothing of ours holds the camera or the pointer while joined
+        s_intent = Vector2.Zero;
+        s_controlled = null;   // the single player world's character: nothing to steer in the replica
+        Log.Line(Strings.Get("log.multiplayer"));
+        try { ShowNotice(Strings.Get("notice.multiplayer")); } catch { Counters.Add("notice.multiplayer_failed"); }
+        return true;
+    }
+
     #endregion
 
     #region Views (SandboxScenario.FollowCamera postfix, once a frame)
@@ -856,17 +974,24 @@ public static class Driver
     public static void OnFrame(object host)
     {
         WasdApi.Apply();   // another mod's SetNormalView, on the host thread
-        FlightVisual.Sync(host, Player is not null ? Access.Session(Player).World : null, s_controlled);
+        var session = Player is not null ? Access.View(Player) : null;
+        FlightVisual.Sync(host, session?.LocalWorld, s_controlled);
         {
             // WasdApi.Flight answers "Glide" while the steered character glides (LEAF's wings take the cruise pose, 2026-11-29)
-            var w = Player is not null ? Access.Session(Player).World : null;
-            bool gliding = w is not null && s_controlled is { } gid && GlideSystem.Gliding(w, gid);
-            WasdApi.PublishGlide(gliding ? s_controlled : null, gliding ? GlideSystem.Now(w!) : null);
+            bool gliding = session is not null && s_controlled is { } gid && session.IsGliding(gid);
+            WasdApi.PublishGlide(gliding ? s_controlled : null, gliding && session!.LocalWorld is { } gw ? GlideSystem.Now(gw) : null);
         }
-        ViewLens.FreeCamera = Player is not null && Access.Session(Player).Camera.IsFree;
+        ViewLens.FreeCamera = session is not null && session.Camera.IsFree;
         float flightFov = On ? FlightVisual.FovKickDeg : 0f;
         if (!On || (Views.Current == View.Normal && flightFov <= 0.05f)) ViewLens.Release("no view");
-        if (!On || Player is null) return;
+        if (!On || Player is null || session is null)
+        {
+            RoofsIndoors.Frame(host, false);
+            return;
+        }
+        // before every early way out below: a frame that hands the camera to someone else still needs its ceiling (0.13.8)
+        RoofsIndoors.Frame(host, !RoofsIndoors.TestOff && RoofsIndoors.Wanted(On, Views.Current, Settings.RoofsIndoors),
+            aside: session.Camera.IsFree || CameraFlick.Api.ShotBusy() || Access.PhotoModeActive(session.Camera) || s_controlled is null || ConversationPad.Open(session));
         if (Views.Current == View.Normal)
         {
             if (flightFov > 0.05f && !ViewLens.FreeCamera && !CameraFlick.Api.ShotBusy())
@@ -874,7 +999,6 @@ public static class Driver
             return;
         }
 
-        var session = Access.Session(Player);
         if (session.Camera.IsFree)
         {
             Counters.Add("view.skip_free_camera");
@@ -896,7 +1020,7 @@ public static class Driver
             return;
         }
 
-        if (s_controlled is not { } id || session.CurrentSnapshot.Characters.FirstOrDefault(c => c.Id == id) is not { } lead)
+        if (s_controlled is not { } id || session.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Id == id) is not { } lead)
         {
             ViewLens.Release("no character");
             Counters.Add("view.skip_no_character");
@@ -904,10 +1028,9 @@ public static class Driver
         }
 
         var camera = Access.HostCamera(host);
-        FirstPersonHead.Frame(host, !FirstPersonHead.TestOff && FirstPersonHead.Wanted(On, Views.Current, CameraFlick.Api.ShotBusy(), Access.PhotoModeActive(session)), id);
-        RoofsIndoors.Frame(host, !RoofsIndoors.TestOff
-            && RoofsIndoors.Wanted(On, Views.Current, CameraFlick.Api.ShotBusy(), Access.PhotoModeActive(session), Settings.RoofsIndoors));
-        if (Views.Current != View.Normal) ViewLens.Frame(camera, (Views.Current == View.First ? Settings.FirstFov : Settings.ShoulderFov) + flightFov);
+        FirstPersonHead.Frame(host, !FirstPersonHead.TestOff && FirstPersonHead.Wanted(On, Views.Current, CameraFlick.Api.ShotBusy(), Access.PhotoModeActive(session.Camera), Settings.FirstPersonHideHead), id);
+        if (Views.Current != View.Normal)
+            ViewLens.Frame(camera, CarbineRules.Lens((Views.Current == View.First ? Settings.FirstFov : Settings.ShoulderFov) + flightFov, CarbineLink.AdsShare));
         var feet = Access.DrawnPosition(host, Access.Tracked(host, lead));
         Vector3? head = Views.Current == View.First ? Access.DrawnHead(Player, id) : null;
         if (Views.Current == View.First && head is null) Counters.Add("view.head_fallback");
@@ -931,7 +1054,8 @@ public static class Driver
         }
         bool carrying = !lead.Carrying.IsNone;
         if (carrying) Counters.Add("view.carrying");
-        float groundRefY = feet.Y + (float)Settings.ShoulderHeight;
+        // what is over the walker (a gate, an arch, a deck) is no ground, for this pose and for Meitou's own clearance after it (CameraCap)
+        float groundRefY = CameraCap.Frame(session.Camera, Views.Current, feet, (float)Settings.ShoulderHeight) - Views.FeatureLift;
         // first person at a full run: the eye eases up above the swinging hands (Views.RunLiftShare, 2026-11-30), over about a quarter second
         float runWant = Views.Current == View.First ? Views.RunLiftShare(MeasuredSpeed, -MathF.Sin(pitch), Settings.FirstRunView,
             lead.RunSpeed == global::Meitou.Simulation.Movement.SpeedMode.Free) : 0;
@@ -942,6 +1066,8 @@ public static class Driver
             (float)Settings.ShoulderDistance);
         camera.Target = target;
         camera.Distance = distance;
+        // 0.12.2-test.4: the eye this frame (the rig places it at target + back x distance), for a manned gun's aim in this view (AirCombatLink)
+        AirCombatLink.ViewEye = target + new Vector3(MathF.Cos(pitch) * MathF.Sin(camera.Yaw), MathF.Sin(pitch), MathF.Cos(pitch) * MathF.Cos(camera.Yaw)) * distance;
         Counters.Add("view.frames");
     }
 
@@ -952,73 +1078,80 @@ public static class Driver
     /// <summary>The camera follows the controlled character; a held direction becomes a move order once per world tick, release a stop.</summary>
     public static void OnTick(WorldSession session)
     {
-        if (Player is null || !ReferenceEquals(Access.Session(Player), session)) return;
-        if (s_worlds.IsNew(session.World)) NewWorld();
-        if (TestHook.Live) TestHook.Tick(session, session.CurrentSnapshot.Characters.FirstOrDefault(c => c.Selected && c.IsPlayer));   // headless tests only
+        if (SessionView.Of(session) is { } sv) OnTick(sv);
+    }
+
+    public static void OnTick(SessionView session)
+    {
+        if (Player is null || !ReferenceEquals(Access.RawSession(Player), session.Raw)) return;
+        if (s_worlds.IsNew(session.LocalWorld ?? session.Raw)) NewWorld();
+        if (session.Local is { } testWs && TestHook.Live) TestHook.Tick(testWs, session.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Selected && c.IsPlayer));   // headless tests only
         if (Player is { } p0)   // menus while the interface is hidden (UiPeek), WASD Control on or off; never fight Photo Mode
-            UiPeek.Tick(p0, Access.ContextMenuOpen(p0) || Look.WindowOpen(p0) || ConversationPad.Open(session), Access.PhotoModeActive(session));
+            UiPeek.Tick(p0, Access.ContextMenuOpen(p0) || Look.WindowOpen(p0) || ConversationPad.Open(session), Access.PhotoModeActive(session.Camera));
         if (!On)
         {
             TumbleSystem.SetSteered(null);
             WasdApi.Clear();   // holds end, nothing steered is reported
             StickSpeed.Off(session);   // the stick's walk / jog is put back (2026-12-04: V with the stick pushed left the character at a jog)
-            AirCombatLink.Off();
+            AirCombatLink.Off(); CarbineLink.Off();
             VehicleDrive.Reset();
+            if (s_followPressed) { s_followPressed = false; FollowMe(session); }
             return;
         }
         Verifier.Tick(Player);   // the dials' checks after a pick (0.10)
 
         if (s_takePressed) TakeControl(session);
-        var lead = Controlled(session.CurrentSnapshot);
+        if (session.CurrentSnapshot is not { } snap) return;
+        var lead = Controlled(snap);
+        HeldExit.Tick(session, snap, s_intent != Vector2.Zero || TestHook.Hold is not null, WorldDirection(session), ShowNotice);   // the push gets them up or out (0.13.8)
         // in a bed, a cage or a seat (play test 2026-11-20: "placed in a prison cage ... you end up outside of it"; log: the steered character
         // in a cage still got move orders and tumble asks, refused not_free): no steering, jump or fall until the game lets them out
         if (lead is not null && InSomething(session, lead.Id)) lead = Skip("skip.in_something");
         TumbleSystem.SetSteered(lead?.Id);   // only this character may ever tumble (TumbleSystem)
         // WasdApi v2: who is steered and the push, for other mods; a combat mod's hold keeps our move / stop orders out of its fight
         bool apiHeld = WasdApi.Tick(lead?.Id, s_intent, lead is null ? Vector2.Zero : WorldDirection(session));
-        // on a PZA's Air Combat flak gun (the game may hold the gunner, so the last steered one counts): the Gun view aims and fires it, and no
+        // on a Stobe's Foundry flak gun (the game may hold the gunner, so the last steered one counts): the Gun view aims and fires it, and no
         // move, jump or tumble is sent while they man it
-        if (AirCombatLink.Tick(session, lead?.Id ?? s_controlled, ShowNotice))
+        if (session.Local is { } localWs)
         {
-            // the frame's view finds its character by s_controlled (joint headless run 2026-12-04: without this the Gun view never drew,
-            // view.gun_frames 0, because the early return skipped Report)
-            if (lead is not null) Report(lead);
-            Counters.Add("skip.manning_gun");
-            return;
-        }
-        // in a vehicle of deseven's VehicleFramework (VehicleDrive, 2026-12-05): the driver steers it with W A S D / the stick by rationed move
-        // orders, a passenger sends nothing (a move order would put them out); no walk, jump or tumble of our own
-        if (lead is not null && VehicleDrive.Tick(session, lead, apiHeld ? Vector2.Zero : WorldDirection(session), apiHeld ? Vector3.Zero : SpaceSteer(session), ref s_jumpPressed))
-        {
-            s_jumpBuffered = false;
-            s_moving = null;   // the vehicle's stop is VehicleDrive's: StopIfMoving must not stop the driver again
-            ForgetStuck();
-            Report(lead);
-            if (Settings.CameraFollows && Access.GetFollow(Player) != lead.Id)
+            CarbineLink.Tick(localWs, lead?.Id ?? s_controlled);   // Stobe's Foundry's Scrap Carbine: watch it, fire a press at the crosshair
+            if (AirCombatLink.Tick(localWs, lead?.Id ?? s_controlled, ShowNotice))
             {
-                Access.SetFollow(Player, lead.Id);
-                Counters.Add("follow.set");
+                // the frame's view finds its character by s_controlled (joint headless run 2026-12-04: without this the Gun view never drew,
+                // view.gun_frames 0, because the early return skipped Report)
+                if (lead is not null) Report(lead);
+                Counters.Add("skip.manning_gun");
+                return;
             }
-            Counters.Add("skip.riding");
-            return;
+            // in a vehicle of deseven's VehicleFramework (VehicleDrive, 2026-12-05): the driver steers it with W A S D / the stick by rationed move
+            // orders, a passenger sends nothing (a move order would put them out); no walk, jump or tumble of our own
+            if (lead is not null && VehicleDrive.Tick(localWs, lead, apiHeld ? Vector2.Zero : WorldDirection(session), apiHeld ? Vector3.Zero : SpaceSteer(session), ref s_jumpPressed))
+            {
+                s_jumpBuffered = false;
+                s_moving = null;   // the vehicle's stop is VehicleDrive's: StopIfMoving must not stop the driver again
+                ForgetStuck();
+                Report(lead);
+                FollowLead(lead.Id);
+                Counters.Add("skip.riding");
+                return;
+            }
         }
         if (lead is null)
         {
             // Mid-air tumble (e.g. bailed out of flight or fell off a cliff): Meitou marks the ragdoll Down, so Controlled() skips it,
             // which previously dropped camera follow and locked out recovery. Keep camera follow on the falling player and allow Shift+T
             // or jump (A / Shift+U) to snap straight back into Flight or pop the Glider mid-fall.
-            if (TumbleSystem.Tumbling is { } tid
-                && session.CurrentSnapshot.Characters.FirstOrDefault(c => c.Id == tid && c.Selected && c.IsPlayer && c.Body is not { Dead: true } and not { Unconscious: true }) is { } falling)
+            CharacterId? tumblingId = session.LocalWorld is not null
+                ? TumbleSystem.Tumbling
+                : (s_controlled is { } prevId && session.IsTumbling(prevId) ? prevId : null);
+            if (tumblingId is { } tid
+                && snap.Characters.FirstOrDefault(c => c.Id == tid && c.Selected && c.IsPlayer && c.Body is not { Dead: true } and not { Unconscious: true }) is { } falling)
             {
                 s_controlled = falling.Id;
                 TumbleSystem.SetSteered(falling.Id);
-                if (Settings.CameraFollows && Access.GetFollow(Player) != falling.Id)
-                {
-                    Access.SetFollow(Player, falling.Id);
-                    Counters.Add("follow.tumble_keep");
-                }
-                if (s_flightSent >= 0 && session.World.Tick - s_flightSent > GlideAskTicks) s_flightSent = -1;
-                if (s_glideSent >= 0 && session.World.Tick - s_glideSent > GlideAskTicks) s_glideSent = -1;
+                FollowLead(falling.Id, "follow.tumble_keep");
+                if (s_flightSent >= 0 && session.Tick - s_flightSent > GlideAskTicks) s_flightSent = -1;
+                if (s_glideSent >= 0 && session.Tick - s_glideSent > GlideAskTicks) s_glideSent = -1;
                 bool recoverFlight = (s_flightPressed || TestHook.TakeFlightToggle()) && FlightOn;
                 bool recoverJump = s_jumpPressed || TestHook.TakeJump();
                 var recoverAir = AirAction(FlightOn, GlideOn, inAir: true);
@@ -1046,12 +1179,12 @@ public static class Driver
         Report(lead);
         if (s_followPressed) { s_followPressed = false; FollowMe(session); }
         MeasureSpeed(session, lead);
-        if (FlightSystem.Flying(session.World, lead.Id))
+        if (session.IsFlying(lead.Id))
         {
             Fly(session, lead);
             return;
         }
-        if (s_flightSent >= 0 && session.World.Tick - s_flightSent > GlideAskTicks) s_flightSent = -1;
+        if (s_flightSent >= 0 && session.Tick - s_flightSent > GlideAskTicks) s_flightSent = -1;
         if ((s_flightPressed || TestHook.TakeFlightToggle()) && FlightOn && s_flightSent < 0)
         {
             s_flightPressed = false;
@@ -1061,12 +1194,12 @@ public static class Driver
             AskFlight(session, lead, FlightAsk.Toggle);
             return;
         }
-        if (GlideSystem.Gliding(session.World, lead.Id))
+        if (session.IsGliding(lead.Id))
         {
             Glide(session, lead);
             return;
         }
-        if (s_glideSent >= 0 && session.World.Tick - s_glideSent > GlideAskTicks) s_glideSent = -1;
+        if (s_glideSent >= 0 && session.Tick - s_glideSent > GlideAskTicks) s_glideSent = -1;
         bool jumpKey = s_jumpPressed || TestHook.TakeJump();
         // the jump key again in the air with flight on: take off (FlightSystem's "pad double-A in air"; user 2026-11-29: "I am double tapping
         // jump to test flying and it don't work": only Shift+T started it, a second press opened the glider and was refused low)
@@ -1078,7 +1211,7 @@ public static class Driver
             AskFlight(session, lead, FlightAsk.Toggle);
             return;
         }
-        if (jumpKey && GlideOn && s_glideSent < 0 && JumpSystem.PlayingClip(session.World, lead.Id, session.World.Tick) is { } air && Airborne(air))
+        if (jumpKey && GlideOn && s_glideSent < 0 && InAir(session, lead))
         {
             // the jump key in the air (Breath of the Wild's paraglider): GlideSystem opens it when there is air enough below or ahead
             s_jumpPressed = false;
@@ -1088,38 +1221,45 @@ public static class Driver
         else if (jumpKey)
         {
             s_jumpPressed = false;
-            switch (JumpRules.Press(session.World.Tick, JumpSystem.ReadyAt(session.World, lead.Id), session.World.TickSeconds))
+            long readyAt = session.LocalWorld is { } rw ? JumpSystem.ReadyAt(rw, lead.Id) : 0;
+            switch (JumpRules.Press(session.Tick, readyAt, session.TickSeconds))
             {
                 case PressResult.Now: RequestJump(session, lead); break;
                 case PressResult.Buffer: s_jumpBuffered = true; Counters.Add("jump.buffered"); break;
                 default: Counters.Add("jump.press_dropped"); break;
             }
         }
-        else if (s_jumpBuffered && session.World.Tick >= JumpSystem.ReadyAt(session.World, lead.Id))
+        else if (s_jumpBuffered && session.Tick >= (session.LocalWorld is { } rw2 ? JumpSystem.ReadyAt(rw2, lead.Id) : 0))
         {
             s_jumpBuffered = false;
             Counters.Add("jump.buffer_fired");
             RequestJump(session, lead);
         }
-        if (JumpSystem.PlayingClip(session.World, lead.Id, session.World.Tick) is { } playing && !JumpRules.Stride(playing))   // a stride jump: the walk or run goes on
+        bool holdingJump = session.LocalWorld is { } jw
+            ? JumpSystem.PlayingClip(jw, lead.Id, jw.Tick) is { } playing && !JumpRules.Stride(playing)
+            : session.IsJumping(lead.Id);
+        if (holdingJump)   // a stride jump: the walk or run goes on
         {
             Counters.Add("jump.hold_steer");   // the clip moves the character; no move order fights it
             ForgetStuck();
             return;
         }
-        if (Settings.CameraFollows && Access.GetFollow(Player) != lead.Id)
-        {
-            Access.SetFollow(Player, lead.Id);
-            Counters.Add("follow.set");
-        }
+        FollowLead(lead.Id);
 
 
         if (Views.Current == View.First && s_intent == Vector2.Zero) Neck(session, lead);
         // The push straight from the pad's last reading (play test 2026-11-17: "basically going straight into running"; the push kept from the
         // input step read 0 here, so the speed never changed). Only while the stick steers: W A S D keys keep the chosen speed.
         float push = s_padSteering && Pad.Last.Connected ? Math.Min(1, Pad.Last.Left.Length()) : 0;
-        StickSpeed.Tick(session, lead, push);   // walk / jog / run by the stick's push
-        SpeedProbe.Tick(session, lead, s_intent != Vector2.Zero, s_lastGoal);   // what decides the speed (2026-12-05: "the HUD option doesnt change my speed")
+        // Strafe (2026-12-06): a push to the side or back keeps the facing on the camera (StrafeHost); while it holds, a full
+        // run is capped at jog (the user's pick), through the stick's own speed machine so the chosen speed comes back after
+        bool strafeJumping = session.LocalWorld is { } sjw
+            ? JumpSystem.PlayingClip(sjw, lead.Id, sjw.Tick) is not null
+            : session.IsJumping(lead.Id);
+        bool strafeCap = StrafeHost.Tick(session, lead, apiHeld ? Vector2.Zero : s_intent, session.Camera.Strategy.Yaw - s_lookBack,
+            !strafeJumping && !apiHeld, MeasuredSpeed);
+        StickSpeed.Tick(session, lead, push, strafeCap, s_padSteering);   // walk / jog / run by the stick's push
+        if (session.Local is { } probeWs) SpeedProbe.Tick(probeWs, lead, s_intent != Vector2.Zero, s_lastGoal);   // what decides the speed (2026-12-05: "the HUD option doesnt change my speed")
 
         if (TestHook.Hold is not null) s_intent = new Vector2(0, 1);   // the headless test's held W (TestHook)
         if (apiHeld)
@@ -1144,7 +1284,7 @@ public static class Driver
 
     /// <summary>The push in space for a vehicle in the air, made as WASD's own flight makes it (Fly): the camera-relative stick, the camera's pitch
     /// (look up and push forward to climb), RT / LT on the pad.</summary>
-    static Vector3 SpaceSteer(WorldSession session)
+    static Vector3 SpaceSteer(SessionView session)
     {
         float yaw = session.Camera.Strategy.Yaw - s_lookBack;
         float pitch = Views.Current == View.Normal ? session.Camera.Strategy.Pitch - FlightRules.NormalCameraNeutralPitch : Views.Pitch;
@@ -1153,15 +1293,18 @@ public static class Driver
     }
 
     /// <summary>The camera's forward on the ground plane (unit length; a look back not counted): where a take-off with no push heads.</summary>
-    public static Vector2 CameraForward(WorldSession session)
+    public static Vector2 CameraForward(WorldSession session) => CameraForward(SessionView.Of(session)!);
+
+    public static Vector2 CameraForward(SessionView session)
     {
         float yaw = session.Camera.Strategy.Yaw - s_lookBack;
         return new Vector2(-MathF.Sin(yaw), -MathF.Cos(yaw));
     }
 
     /// <summary>The push on the ground plane, as Steer turns it (the camera's yaw, a look back not counted); length 0 to 1.</summary>
-    static Vector2 WorldDirection(WorldSession session)
+    static Vector2 WorldDirection(SessionView session)
     {
+        if (TestHook.Hold is { } testHeld) return testHeld;   // the headless test's held W reaches the vehicle drive too (2026-12-15 car proof)
         if (s_intent == Vector2.Zero) return Vector2.Zero;
         float yaw = session.Camera.Strategy.Yaw - s_lookBack;
         var forward = new Vector2(-MathF.Sin(yaw), -MathF.Cos(yaw));
@@ -1181,15 +1324,18 @@ public static class Driver
         s_flightPressed = false; s_flightShiftHeld = false; s_flightSent = -1; s_flightSteer = default; s_flightBoost = false;
         FlightVisual.Reset();
         StickSpeed.Forget();
+        StrafeHost.Forget();
         SpeedProbe.Forget();
-        AirCombatLink.Off();
+        AirCombatLink.Off(); CarbineLink.Off();
         VehicleDrive.NewWorld();
         s_speed = 0; s_speedId = default; s_speedAt = default; s_speedTick = -1;
         s_lastWalkable = null; s_lastWalkableOf = default; s_aheadTries = 0;
         s_neckSent = null; s_neckTick = 0;
         FrontendNow = false;
         ManualCombatLink.Reset();
+        SoulsCombatLink.Reset();
         ForgetStuck();
+        HeldExit.NewWorld();
         UiPeek.Reset();
         TumbleSystem.SetSteered(null);
         WasdApi.Clear();
@@ -1213,10 +1359,26 @@ public static class Driver
     }
 
     /// <summary>Whether the character is in a bed, a cage or another piece of furniture that holds it (CharacterCold.InSomething).</summary>
-    static bool InSomething(WorldSession session, CharacterId id)
+    /// <summary>CharacterCold.ModHold (a mod holding the character, e.g. a rider on a mount; Meitou code-mod API 4+): such a character is held too
+    /// (8d6a99a on steer-0.10.1, Gemini: WASD never walks or ledge-falls a mounted rider).</summary>
+    static readonly System.Reflection.PropertyInfo? s_modHold = typeof(CharacterCold).GetProperty("ModHold");
+
+    static bool InSomething(SessionView session, CharacterId id)
     {
-        var table = session.World.Characters;
-        return table.TryResolveNext(id, out int slot) && table.Cold(slot) is { } cold && cold.InSomething != default;
+        if (session.LocalWorld is not { } w) return false;
+        var table = w.Characters;
+        if (!table.TryResolveNext(id, out int slot) || table.Cold(slot) is not { } cold) return false;
+        if (cold.InSomething != default) return true;
+        if (s_modHold?.GetValue(cold) is null) return false;
+        // 2026-12-15 (dev.7, the user: "WASD isn't driving my car now"; log: skip.in_something every tick in the seat): deseven's
+        // VehicleFramework seats its riders with a ModHold of the vehicle's carrier too, so the mount rule above took every car's driver.
+        // A rider of a framework vehicle is VehicleDrive's, not held.
+        if (session.CurrentSnapshot is { } snap && VehicleLink.Read(snap).Any(v => VehicleRules.Role(v.Riders, v.DriverSeat, id) != RideRole.None))
+        {
+            Counters.Add("vehicle.mod_hold_seat");
+            return false;
+        }
+        return true;
     }
 
     static CharacterSnapshot? Skip(string reason)
@@ -1235,18 +1397,19 @@ public static class Driver
     const long TumbleAskTicks = 15;
 
     /// <summary>At a lip with Ledges on Fall: ask the tick system for a tumble with a throw along the push (TumbleSystem decides).</summary>
-    static void Tumble(WorldSession session, CharacterSnapshot lead, Vector2 dir, Vector3? push = null)
+    static void Tumble(SessionView session, CharacterSnapshot lead, Vector2 dir, Vector3? push = null)
     {
-        var world = session.World;
+        long tick = session.Tick;
         // play test 2026-11-20: at lips for minutes the driver only waited (ledge.ask_waiting rose, ledge.asked did not). A wait further ahead
         // than one ask can be is from another world's clock: cleared. A long wait says why in the log.
-        if (s_tumbleAskedUntil != long.MinValue && s_tumbleAskedUntil - world.Tick > TumbleAskTicks)   // MinValue: no ask yet (the subtraction would wrap)
+        if (s_tumbleAskedUntil != long.MinValue && s_tumbleAskedUntil - tick > TumbleAskTicks)   // MinValue: no ask yet (the subtraction would wrap)
         {
-            Log.Line(Strings.Format("log.ledge_wait_reset", s_tumbleAskedUntil - world.Tick));
+            Log.Line(Strings.Format("log.ledge_wait_reset", s_tumbleAskedUntil - tick));
             Counters.Add("ledge.wait_reset");
             s_tumbleAskedUntil = long.MinValue;
         }
-        if (TumbleSystem.Tumbling is not null || world.Tick < s_tumbleAskedUntil)
+        bool tumbling = session.LocalWorld is not null ? TumbleSystem.Tumbling is not null : session.IsTumbling(lead.Id);
+        if (tumbling || tick < s_tumbleAskedUntil)
         {
             Counters.Add("ledge.ask_waiting");
             long now = Environment.TickCount64;
@@ -1254,15 +1417,15 @@ public static class Driver
             else if (now - s_waitSince > 3000 && now - s_waitLogged > 5000)
             {
                 s_waitLogged = now;
-                Log.Line(Strings.Format("log.ledge_wait_long", (now - s_waitSince) / 1000.0, TumbleSystem.Tumbling is not null,
-                    Math.Max(0, s_tumbleAskedUntil - world.Tick)));
+                Log.Line(Strings.Format("log.ledge_wait_long", (now - s_waitSince) / 1000.0, tumbling,
+                    Math.Max(0, s_tumbleAskedUntil - tick)));
             }
             return;
         }
         s_waitSince = -1;
 
-        world.Commands.Enqueue(new TumbleCommand(lead.Id, push ?? LedgeRules.Push(dir)) { Tick = world.Tick });
-        s_tumbleAskedUntil = world.Tick + TumbleAskTicks;
+        session.Enqueue(new TumbleCommand(lead.Id, push ?? LedgeRules.Push(dir)) { Tick = tick, Steered = true });
+        s_tumbleAskedUntil = tick + TumbleAskTicks;
         Counters.Add("ledge.asked");
     }
 
@@ -1281,9 +1444,9 @@ public static class Driver
     const long MeasureTicks = 6;
 
     /// <summary>Measures the lead's ground speed from its position every MeasureTicks of game time (the snapshot carries no velocity).</summary>
-    static void MeasureSpeed(WorldSession session, CharacterSnapshot lead)
+    static void MeasureSpeed(SessionView session, CharacterSnapshot lead)
     {
-        long t = session.World.Tick;
+        long t = session.Tick;
         if (s_speedTick < 0 || t < s_speedTick || lead.Id != s_speedId)   // a new world, a load, or another character: start again
         {
             (s_speedAt, s_speedTick, s_speed, s_speedId) = (lead.Position, t, 0, lead.Id);
@@ -1291,7 +1454,7 @@ public static class Driver
         }
         long dt = t - s_speedTick;
         if (dt < MeasureTicks) return;
-        float secs = dt * session.World.TickSeconds;
+        float secs = dt * session.TickSeconds;
         float d = Flat(lead.Position - s_speedAt);
         s_speed = JumpRules.SpeedReading(d, secs);   // a teleport reads 0, not a run
         (s_speedAt, s_speedTick) = (lead.Position, t);
@@ -1316,14 +1479,16 @@ public static class Driver
     public static AirPress AirAction(bool flightOn, bool glideOn, bool inAir) =>
         !inAir ? AirPress.None : glideOn ? AirPress.Glide : flightOn ? AirPress.Fly : AirPress.None;
 
-    static bool InAir(WorldSession session, CharacterSnapshot lead) =>
-        JumpSystem.PlayingClip(session.World, lead.Id, session.World.Tick) is { } clip && Airborne(clip);
+    static bool InAir(SessionView session, CharacterSnapshot lead) =>
+        session.LocalWorld is { } w
+            ? JumpSystem.PlayingClip(w, lead.Id, w.Tick) is { } clip && Airborne(clip)
+            : session.IsJumping(lead.Id);
 
-    static void AskGlide(WorldSession session, CharacterSnapshot lead, Vector2 dir, bool lip)
+    static void AskGlide(SessionView session, CharacterSnapshot lead, Vector2 dir, bool lip)
     {
-        var world = session.World;
-        world.Commands.Enqueue(new GlideCommand(lead.Id, GlideAsk.Open, dir, lip) { Tick = world.Tick });
-        s_glideSent = world.Tick;
+        long tick = session.Tick;
+        session.Enqueue(new GlideCommand(lead.Id, GlideAsk.Open, dir, lip) { Tick = tick, Steered = true });
+        s_glideSent = tick;
         s_glideSteer = Vector2.Zero;
         s_glideDive = false;
         Counters.Add(lip ? "glide.asked_lip" : "glide.asked_air");
@@ -1331,7 +1496,7 @@ public static class Driver
 
     /// <summary>While gliding: the push (W A S D or the stick, turned by the camera as the walk is) goes to GlideSystem when it changes; no
     /// move order, no jump. The jump key is ignored (no fold yet).</summary>
-    static void Glide(WorldSession session, CharacterSnapshot lead)
+    static void Glide(SessionView session, CharacterSnapshot lead)
     {
         s_glideSent = -1;
         // let go of the glider (user 2026-11-29: "you also cannot break out of the glider once it's initiated"): jump again or R3, as R3 bails
@@ -1341,8 +1506,7 @@ public static class Driver
         s_jumpBuffered = false;
         if (letGo)
         {
-            var w = session.World;
-            w.Commands.Enqueue(new GlideCommand(lead.Id, GlideAsk.Release, Vector2.Zero) { Tick = w.Tick });
+            session.Enqueue(new GlideCommand(lead.Id, GlideAsk.Release, Vector2.Zero) { Tick = session.Tick, Steered = true });
             Counters.Add("glide.release_asked");
             return;
         }
@@ -1361,30 +1525,47 @@ public static class Driver
         bool dive = TestHook.GlideDive ?? (s_flightShiftHeld || Pad.Last.Connected && Pad.Last.Down(PadButton.LeftStick));
         if (Vector2.DistanceSquared(steer, s_glideSteer) > 0.0025f || dive != s_glideDive)
         {
-            var world = session.World;
-            world.Commands.Enqueue(new GlideCommand(lead.Id, GlideAsk.Steer, steer, Dive: dive) { Tick = world.Tick });
+            session.Enqueue(new GlideCommand(lead.Id, GlideAsk.Steer, steer, Dive: dive) { Tick = session.Tick, Steered = true });
             if (dive && !s_glideDive) Counters.Add("glide.dive_on");
             (s_glideSteer, s_glideDive) = (steer, dive);
             Counters.Add("glide.steer_sent");
         }
-        if (Settings.CameraFollows && Access.GetFollow(Player!) != lead.Id) Access.SetFollow(Player!, lead.Id);
+        FollowLead(lead.Id);
+    }
+
+    /// <summary>Follows <paramref name="id"/> when CameraFollows is on: lets Meitou's CharacterFlights fly to a distant character (&gt; FlightDistance)
+    /// instead of snapping Follow on the first tick, and leaves Follow alone while a flight is in mid-air.</summary>
+    static void FollowLead(CharacterId id, string counter = "follow.set")
+    {
+        if (!Settings.CameraFollows || Player is null) return;
+        if (Access.CameraFlightActive()) return;
+        if (Access.GetFollow(Player) == id) return;
+        if (Access.TryFlyTo(Player, id))
+        {
+            Counters.Add("follow.fly_to");
+            return;
+        }
+        Access.SetFollow(Player, id);
+        Counters.Add(counter);
     }
 
     /// <summary>Controlled 3D flight is on.</summary>
     public static bool FlightOn => Settings.Flight != "Off";
     /// <summary>Whether the steered character is currently flying (used to suppress ground RT/LT/L3 actions and show flight prompts).</summary>
-    public static bool IsFlyingNow => Player is not null && s_controlled is { } id && FlightSystem.Flying(Access.Session(Player).World, id);
+    public static bool IsFlyingNow => Player is not null && s_controlled is { } id && (Access.View(Player)?.IsFlying(id) ?? false);
     /// <summary>Whether the steered character is currently gliding.</summary>
-    public static bool IsGlidingNow => Player is not null && s_controlled is { } id && GlideSystem.Gliding(Access.Session(Player).World, id);
+    public static bool IsGlidingNow => Player is not null && s_controlled is { } id && (Access.View(Player)?.IsGliding(id) ?? false);
+    /// <summary>Whether the steered character is currently tumbling.</summary>
+    public static bool IsTumblingNow => Player is not null && s_controlled is { } id && (Access.View(Player)?.IsTumbling(id) ?? false);
     static bool s_flightPressed, s_flightShiftHeld, s_flightBoost, s_aHoldFired;
     static long s_flightSent = -1, s_aHoldSince = -1;
     static Vector3 s_flightSteer;
 
-    static void AskFlight(WorldSession session, CharacterSnapshot lead, FlightAsk ask)
+    static void AskFlight(SessionView session, CharacterSnapshot lead, FlightAsk ask)
     {
-        var world = session.World;
-        world.Commands.Enqueue(new FlightCommand(lead.Id, ask) { Tick = world.Tick });
-        s_flightSent = world.Tick;
+        long tick = session.Tick;
+        session.Enqueue(new FlightCommand(lead.Id, ask) { Tick = tick, Steered = true });
+        s_flightSent = tick;
         s_flightSteer = Vector3.Zero;
         s_flightBoost = false;
         Counters.Add("flight.asked." + ask.ToString().ToLowerInvariant());
@@ -1392,7 +1573,7 @@ public static class Driver
 
     /// <summary>While in controlled 3D flight: camera-relative 3D steering (camera yaw + pitch, pad RT/LT vertical override), boost (Shift or L3),
     /// R3 bailout into ragdoll fall, and Shift+T toggle off. No ground steering or jump orders while flying.</summary>
-    static void Fly(WorldSession session, CharacterSnapshot lead)
+    static void Fly(SessionView session, CharacterSnapshot lead)
     {
         s_flightSent = -1;
         s_jumpBuffered = false;
@@ -1439,13 +1620,12 @@ public static class Driver
 
         if (Vector3.DistanceSquared(steer, s_flightSteer) > 0.0025f || boost != s_flightBoost)
         {
-            var world = session.World;
-            world.Commands.Enqueue(new FlightCommand(lead.Id, FlightAsk.Steer, steer, boost) { Tick = world.Tick });
+            session.Enqueue(new FlightCommand(lead.Id, FlightAsk.Steer, steer, boost) { Tick = session.Tick, Steered = true });
             s_flightSteer = steer;
             s_flightBoost = boost;
             Counters.Add("flight.steer_sent");
         }
-        if (Settings.CameraFollows && Access.GetFollow(Player!) != lead.Id) Access.SetFollow(Player!, lead.Id);
+        FollowLead(lead.Id);
     }
 
     /// <summary>The jump is on: the Jump setting, and this Meitou can play it (JumpSystem.Registered).</summary>
@@ -1480,9 +1660,9 @@ public static class Driver
 
     /// <summary>The jump key (Shift+U, the pad's A with nothing under the crosshair, the test hook): the clip by JumpRules from the ground under and ahead of the character
     /// along its facing (jump_forward relocates that way), sent to JumpSystem, which decides.</summary>
-    static void RequestJump(WorldSession session, CharacterSnapshot lead)
+    static void RequestJump(SessionView session, CharacterSnapshot lead)
     {
-        var world = session.World;
+        var walk = session.Walkability;
         var surface = Access.SurfaceBelow(Player!);
         // A character's yaw faces (sin, cos) on X / Z (headless run 2026-11-19: yaw 3.14 and jump_forward went 1.8 m toward -Z), the opposite
         // of the strategy camera's convention.
@@ -1502,13 +1682,12 @@ public static class Driver
             float? h1 = surface(new Vector3(ahead.X, probe, ahead.Z));
             float? h0 = surface(new Vector3(behind.X, probe, behind.Z));
             slope = h0 is { } a && h1 is { } b ? JumpRules.SlopeDegrees(a, b, 2 * JumpSlopeReach) : 0;   // no reading: the open ground of the world
-            if (GlideOn)
+            if (GlideOn && walk is not null)
             {
                 // the glider at a lip: a drop of GlideRules.OpenAir or more within the leap's reach ahead (any Ledges setting: Stop keeps the
                 // walker 75 cm short, still within reach); GlideSystem checks the air again and decides. Pushed or not (headless run 2026-11-23: a jump
                 // standing at the lip is refused by the slope rule, the ground 1 m ahead being the cliff's foot, so it never reached the air)
-                var gwalk = world.Walkability;
-                PlanTarget(p, facing, LedgeRules.LeapReach, surface, 0, out _, out bool gd, out _, out float gdepth, q => gwalk.GroundHeight(q.X, q.Z, q.Y));
+                PlanTarget(p, facing, LedgeRules.LeapReach, surface, 0, out _, out bool gd, out _, out float gdepth, q => walk.GroundHeight(q.X, q.Z, q.Y));
                 if (gd && float.IsFinite(gdepth) && gdepth >= GlideRules.OpenAir)
                 {
                     StopIfMoving(session, "glide");
@@ -1516,13 +1695,12 @@ public static class Driver
                     return;
                 }
             }
-            if (pushed && Settings.Ledges == "Fall" && LedgePatch.Installed)
+            if (pushed && Settings.Ledges == "Fall" && LedgePatch.Installed && walk is not null)
             {
                 // the leap: a drop of 1.5 m or more within 2.5 m ahead (the cliff test as Steer's, margin 0) tumbles instead of a clip
-                var walk = world.Walkability;
                 var lipAt = PlanTarget(p, facing, LedgeRules.LeapReach, surface, 0, out _, out bool ld, out _, out float ldepth, q => walk.GroundHeight(q.X, q.Z, q.Y));
                 // the planned leap first (prototype): walkable ground across the drop within reach is jumped to, not tumbled into
-                if (LedgeRules.LeapOff(ld, ldepth) && PlanLeap(world, p, facing, Flat(lipAt - p)) is { } across)
+                if (LedgeRules.LeapOff(ld, ldepth) && PlanLeap(walk, p, facing, Flat(lipAt - p)) is { } across)
                 {
                     SendLeap(session, lead, across);
                     return;
@@ -1544,7 +1722,7 @@ public static class Driver
                 clear = JumpRules.Clear(how, walked, startY, end.Y);
                 if (!clear) Counters.Add("jump.not_clear." + how);
                 // the planned leap (prototype): past what stopped the walk ahead, onto walkable ground the arc can reach
-                if (!clear && PlanLeap(world, p with { Y = startY }, facing, walked) is { } land)
+                if (!clear && walk is not null && PlanLeap(walk, p with { Y = startY }, facing, walked) is { } land)
                 {
                     SendLeap(session, lead, land);
                     return;
@@ -1558,7 +1736,7 @@ public static class Driver
         if (clip == JumpClip.None) return;
 
         if (!JumpRules.Stride(clip)) StopIfMoving(session, "jump");
-        world.Commands.Enqueue(new JumpCommand(lead.Id, clip, pushed) { Tick = world.Tick });   // pushed: the quick start (JumpRules.From)
+        session.Enqueue(new JumpCommand(lead.Id, clip, pushed) { Tick = session.Tick, Steered = true });   // pushed: the quick start (JumpRules.From)
         Counters.Add("jump.asked");
     }
 
@@ -1571,9 +1749,8 @@ public static class Driver
     static bool OnFloor(IWalkability walk, float x, float z, float y) =>
         walk.FloorNear(x, z, y, 2f) is { } f && MathF.Abs(f.X - x) < 0.5f && MathF.Abs(f.Z - z) < 0.5f;
 
-    static Vector3? PlanLeap(World world, Vector3 feet, Vector2 facing, float past)
+    static Vector3? PlanLeap(IWalkability walk, Vector3 feet, Vector2 facing, float past)
     {
-        var walk = world.Walkability;
         var plan = LeapRules.Plan(feet, facing, past, (x, z, y) => walk.GroundHeight(x, z, y), (x, z, y) => walk.IsWalkable(x, z, y) && walk.IsOnSurface(x, z, y) && OnFloor(walk, x, z, y), out string why);
         if (plan is { } ok) return ok.To;
         Counters.Add("leap.plan." + why);
@@ -1582,11 +1759,10 @@ public static class Driver
     }
 
     /// <summary>Sends the leap: jump_forward with the landing (JumpSystem checks the body's way against the buildings, LeapSystem flies it).</summary>
-    static void SendLeap(WorldSession session, CharacterSnapshot lead, Vector3 land)
+    static void SendLeap(SessionView session, CharacterSnapshot lead, Vector3 land)
     {
-        var world = session.World;
         StopIfMoving(session, "leap");
-        world.Commands.Enqueue(new JumpCommand(lead.Id, JumpClip.Forward, true) { Tick = world.Tick, Land = land });
+        session.Enqueue(new JumpCommand(lead.Id, JumpClip.Forward, true) { Tick = session.Tick, Land = land, Steered = true });
         Counters.Add("leap.asked");
         Counters.Add("jump.asked");
     }
@@ -1609,21 +1785,23 @@ public static class Driver
     }
 
     /// <summary>The way out of a spot the planner cannot step from (UnstickRules): one plain move order Reach ahead at the world's ground.</summary>
-    static bool Unstick(WorldSession session, CharacterSnapshot lead, Vector2 dir, bool bigDrop, bool fall, bool atDrop)
+    static bool Unstick(SessionView session, CharacterSnapshot lead, Vector2 dir, bool bigDrop, bool fall, bool atDrop)
     {
-        var world = session.World;
+        long tick = session.Tick;
+        float tickSeconds = session.TickSeconds;
+        var walk = session.Walkability;
         var p = lead.Position;
-        if (s_stuckAt is not { } at || Flat(p - at) > UnstickRules.Progress || world.Tick < s_stuckSince)
+        if (s_stuckAt is not { } at || Flat(p - at) > UnstickRules.Progress || tick < s_stuckSince)
         {
             s_stuckAt = p;
-            s_stuckSince = world.Tick;
+            s_stuckSince = tick;
             s_aheadTries = 0;
             return false;
         }
 
-        double seconds = (world.Tick - s_stuckSince) * (double)world.TickSeconds;
+        double seconds = (tick - s_stuckSince) * (double)tickSeconds;
         var q = p + new Vector3(dir.X, 0, dir.Y) * UnstickRules.Reach;
-        float ground = world.Walkability.GroundHeight(q.X, q.Z, p.Y);
+        float ground = walk is not null ? walk.GroundHeight(q.X, q.Z, p.Y) : p.Y;
         bool aheadOk = UnstickRules.Escape(seconds, bigDrop, p.Y, ground, UnstickRules.Limit(fall));
         float back = s_lastWalkable is { } w && s_lastWalkableOf == lead.Id ? Flat(w - p) : float.NaN;
         var way = UnstickRules.Choose(seconds >= UnstickRules.After, aheadOk, s_aheadTries, back, atDrop);
@@ -1640,26 +1818,26 @@ public static class Driver
             Counters.Add("unstick.back");
             Log.Line(Strings.Format("log.unstick_back", back / 10f));
         }
-        world.Commands.Enqueue(new MoveOrder([lead.Id], target) { Tick = world.Tick });
-        s_orderTick = world.Tick;
+        session.Enqueue(new MoveOrder([lead.Id], target) { Tick = tick });
+        s_orderTick = tick;
         s_moving = lead.Id;
         s_stuckAt = p;
-        s_stuckSince = world.Tick;
-        s_unstickUntil = world.Tick + (long)Math.Ceiling(UnstickRules.Hold / world.TickSeconds);
+        s_stuckSince = tick;
+        s_unstickUntil = tick + (long)Math.Ceiling(UnstickRules.Hold / tickSeconds);
         Counters.Add("unstick.order");
         return true;
     }
 
     /// <summary>A move order a few metres ahead along the camera's heading (StrategyCamera.Move's axes on X/Z).</summary>
-    static void Steer(WorldSession session, CharacterSnapshot lead)
+    static void Steer(SessionView session, CharacterSnapshot lead)
     {
-        var world = session.World;
-        if (world.Tick == s_orderTick)
+        long tick = session.Tick;
+        if (tick == s_orderTick)
         {
             Counters.Add("order.same_tick");
             return;
         }
-        if (world.Tick < s_unstickUntil)
+        if (tick < s_unstickUntil)
         {
             Counters.Add("unstick.holding");   // the way out's move order runs (UnstickRules.Hold)
             return;
@@ -1673,9 +1851,10 @@ public static class Driver
         // 0.10.2 (ledge-fall): with Ledges on Fall a step aims at the lip itself, and a push outward at the lip starts a tumble (LedgeRules).
         bool fall = Settings.Ledges == "Fall" && LedgePatch.Installed;
         if (Settings.Ledges == "Fall" && !LedgePatch.Installed) Counters.Add("ledge.fall_unavailable");
-        var walk = world.Walkability;
+        var walk = session.Walkability;
         var target = PlanStep(lead.Position, dir, reach, Access.SurfaceBelow(Player!), fall ? 0 : DropMargin, out string how, out bool dropped, out var lip,
-            out float depth, fall ? p => walk.GroundHeight(p.X, p.Z, p.Y) : null, p => OpenWater(walk.GroundHeight(p.X, p.Z, p.Y), p.Y));
+            out float depth, fall && walk is not null ? p => walk.GroundHeight(p.X, p.Z, p.Y) : null,
+            walk is not null ? p => OpenWater(walk.GroundHeight(p.X, p.Z, p.Y), p.Y) : null);
         Counters.Add("surface." + how);
         if (Reattached != s_reattachedSeen) { s_reattachedSeen = Reattached; Counters.Add("surface.reattached"); }
         if (fall && dropped && depth < LedgeRules.MinFall) Counters.Add("ledge.small_drop");   // a stair's steep bit, a curb: as Stop
@@ -1683,9 +1862,11 @@ public static class Driver
         {
             // a fall needs a push held at the lip (play test 2026-11-20, watchtower stairs: walking down past an open stairwell's edge
             // tumbled the walker for 0.9 m drops); the walker stands at the lip meanwhile
-            if (s_lipSince < 0) s_lipSince = world.Tick;
-            if (LedgeRules.Committed((world.Tick - s_lipSince) * (double)world.TickSeconds))
+            if (s_lipSince < 0) s_lipSince = tick;
+            if (LedgeRules.Committed((tick - s_lipSince) * (double)session.TickSeconds))
             {
+                if (TrySlopeStumbleAtLip(session, lead, dir, lip ?? lead.Position, tick))
+                    return;
                 Tumble(session, lead, dir);
                 return;
             }
@@ -1706,11 +1887,41 @@ public static class Driver
             return;
         }
 
-        world.Commands.Enqueue(new MoveOrder([lead.Id], target) { Tick = world.Tick });
-        s_orderTick = world.Tick;
+        session.Enqueue(new MoveOrder([lead.Id], target) { Tick = tick });
+        s_orderTick = tick;
         s_moving = lead.Id;
         s_lastGoal = target;
         Counters.Add("order.move");
+    }
+
+    /// <summary>
+    /// On a continuous 22..42 deg hillside (not a sheer cliff/roof drop), hands the lip push to ActiveRagdoll's
+    /// SlopeStumble footing recovery and walks downhill instead of immediately launching a full Meitou ragdoll.
+    /// Falls back cleanly to Tumble when ActiveRagdoll is absent/off or the drop is steeper than 42 deg.
+    /// </summary>
+    static bool TrySlopeStumbleAtLip(SessionView session, CharacterSnapshot lead, Vector2 dir, Vector3 lip, long tick)
+    {
+        var walk = session.Walkability;
+        if (walk is null) return false;
+        float gNear = walk.GroundHeight(lip.X + dir.X * 4f, lip.Z + dir.Y * 4f, lip.Y);
+        float gFar = walk.GroundHeight(lip.X + dir.X * 10f, lip.Z + dir.Y * 10f, float.IsFinite(gNear) ? gNear : lip.Y);
+        if (!PZA.Motion.Meitou.SlopeStumbleRules.CanScrambleDownLedge(lip.Y, gNear, gFar, 4f, 10f, out _))
+            return false;
+
+        // Brace-tier velocity so ActiveRagdollRig enters SlopeStumble on the 22..42 deg slope.
+        var vel = new Vector3(dir.X * 65f, -55f, dir.Y * 65f);
+        string ar = ArLink.Land(lead.Id, vel, lead.Position);
+        if (ar is "Off" or "Invalid" or "absent" or "error")
+            return false;
+
+        var downhillGoal = new Vector3(lip.X + dir.X * 14f, gFar, lip.Z + dir.Y * 14f);
+        session.Enqueue(new MoveOrder([lead.Id], downhillGoal) { Tick = tick });
+        s_orderTick = tick;
+        s_moving = lead.Id;
+        s_lastGoal = downhillGoal;
+        s_lipSince = -1;
+        Counters.Add("ledge.slope_stumble");
+        return true;
     }
 
     /// <summary>Distance between surface samples along the step, world units (a quarter metre: a wall's gap in the navmesh, the wall plus the
@@ -2016,7 +2227,7 @@ public static class Driver
     }
 
     /// <summary>One stop for the character the last order went to (crisp stop on release).</summary>
-    static void StopIfMoving(WorldSession? session, string why)
+    static void StopIfMoving(SessionView? session, string why)
     {
         if (s_moving is not { } id) return;
 
@@ -2027,12 +2238,12 @@ public static class Driver
             return;
         }
 
-        session.World.Commands.Enqueue(new StopCommand([id]) { Tick = session.World.Tick });
+        session.Enqueue(new StopCommand([id]) { Tick = session.Tick });
         Counters.Add("stop." + why.Replace(' ', '_'));
     }
 
     /// <summary>G: your character under the pointer becomes the only selection (the game's own click), so control and the camera move to it.</summary>
-    static void TakeControl(WorldSession session)
+    static void TakeControl(SessionView session)
     {
         if (Access.PickOwnUnderMouse(Player!) is not { } id)
         {
@@ -2058,7 +2269,7 @@ public static class Driver
 
     /// <summary>First person, standing: past the neck limit the body turns on the spot to follow the view (NeckSystem). The rig's yaw looks
     /// along (-sin, -cos); a character faces (sin, cos) of its yaw, so the view in character-yaw terms is the rig's yaw + pi.</summary>
-    static void Neck(WorldSession session, CharacterSnapshot lead)
+    static void Neck(SessionView session, CharacterSnapshot lead)
     {
         if (s_lookBack != 0) return;   // a look back (R3 held) is the neck's, not the body's
         float view = session.Camera.Strategy.Yaw + MathF.PI;
@@ -2068,10 +2279,10 @@ public static class Driver
             return;
         }
 
-        long tick = session.World.Tick;
+        long tick = session.Tick;
         if (s_neckSent is { } sent && MathF.Abs(NeckSystem.Delta(sent, want)) < 0.15f && tick - s_neckTick < 15) return;
 
-        session.World.Commands.Enqueue(new TurnCommand(lead.Id, want) { Tick = tick });
+        session.Enqueue(new TurnCommand(lead.Id, want) { Tick = tick });
         (s_neckSent, s_neckTick) = (want, tick);
         Counters.Add("neck.turn");
     }

@@ -34,16 +34,65 @@ public static class ScreenWheel
         new("screen.hide_ui", HideUi: true),
     ];
 
-    public static readonly Dial Dial = new("screens", [PadButton.LeftBumper], "screens.title", [[.. Entries.Select(Make)]]);
+    /// <summary>
+    /// ATTACKS (PZA's CATS aim to call, CatsApi v3, 2026-12-15): a sticky call on a body part (every attack aims there until cleared), CLEAR
+    /// ends it; the chosen part is lit. Dimmed without CATS 0.9.0.
+    /// </summary>
+    public static readonly string[] AttackParts = ["Head", "Chest", "Stomach", "Left Arm", "Right Arm", "Left Leg", "Right Leg", ""];
 
-    public static bool IsOpen => Dial.IsOpen;
+    public static readonly Slice[] AttackPage = [.. AttackParts.Select(part => new Slice(
+        part.Length == 0 ? "attack.clear" : "attack." + part.ToLowerInvariant().Replace(' ', '_'),
+        _ => CatsLink.SetSticky(part),
+        Available: _ => CatsLink.HasAim,
+        State: part.Length == 0 ? null : _ => CatsLink.HasAim ? string.Equals(CatsLink.Sticky, part, StringComparison.OrdinalIgnoreCase) : null))];
+
+    /// <summary>
+    /// Stobe Behemoth 8-weapon page (FoundryApi v9, Stobe's Foundry): Rockets, Field Gun (L), Flak Burst (R), Laser, MIRV (aimed at
+    /// crosshair/ADS point), Stomp, Sweep, Roar (instant trigger). Shown as page 1 of the LB radial whenever the player is mounted on Stobe.
+    /// </summary>
+    public static readonly Slice[] BehemothPage = [.. Enumerable.Range(0, 8).Select(i => new Slice(
+        "behemoth.w" + i,
+        p => AirCombatLink.FireBehemothFromRadial(p, i),
+        Available: p => AirCombatLink.RidingBehemoth(p) != 0))];
+
+    /// <summary>
+    /// Hold LB: the screens, and with the D-pad left / right the Orders dial's pages too: Stances, Tasks, Weapons, Vehicles, Attacks.
+    /// </summary>
+    public static readonly Dial Dial = new("screens", [PadButton.LeftBumper], "screens.title",
+        [[.. Entries.Select(Make)], OrdersDial.StancePage, OrdersDial.TaskPage, OrdersDial.WeaponPage, OrdersDial.VehiclePage, AttackPage],
+        ["screens.title", "orders.stances", "orders.tasks", "orders.weapons", "orders.vehicle", "orders.attacks"]);
+
+    /// <summary>
+    /// Hold LB while mounted on Stobe: automatically flips page 1 to Stobe's 8 weapons (D-pad ◀ ▶ still reaches Screens / Orders pages).
+    /// </summary>
+    public static readonly Dial BehemothDial = new("behemoth", [PadButton.LeftBumper], "behemoth.title",
+        [BehemothPage, [.. Entries.Select(Make)], OrdersDial.StancePage, OrdersDial.TaskPage, OrdersDial.WeaponPage, OrdersDial.VehiclePage, AttackPage],
+        ["behemoth.title", "screens.title", "orders.stances", "orders.tasks", "orders.weapons", "orders.vehicle", "orders.attacks"]);
+
+    public static bool IsOpen => Dial.IsOpen || BehemothDial.IsOpen;
+    public static Dial ActiveDial => BehemothDial.IsOpen ? BehemothDial : Dial;
 
     static Slice Make(Entry e) => new(e.Key, p => Open(p, e), Expect: p => ExpectFor(p, e), World: e.Action is not null);
 
-    /// <summary>The pad's LB this tick (Tap: the caller presses PreviousCharacter).</summary>
-    public static WheelResult Pad(object player, PadState pad) => Dial.Pad(player, pad);
+    /// <summary>The pad's LB this tick (Tap: the caller presses PreviousCharacter). Automatically flips to Stobe's 8-weapon radial while riding Stobe.</summary>
+    public static WheelResult Pad(object player, PadState pad)
+    {
+        if (BehemothDial.IsOpen || (!Dial.IsOpen && AirCombatLink.RidingBehemoth(player) != 0))
+            return BehemothDial.Pad(player, pad);
+        return Dial.Pad(player, pad);
+    }
 
-    public static void EachFrame() => Dial.EachFrame();
+    public static void EachFrame()
+    {
+        Dial.EachFrame();
+        BehemothDial.EachFrame();
+    }
+
+    public static void Abort()
+    {
+        Dial.Abort();
+        BehemothDial.Abort();
+    }
 
     // ---------------------------------------------------------------- opening a screen, as its HUD button does
     static System.Reflection.MethodInfo? s_updatePause;

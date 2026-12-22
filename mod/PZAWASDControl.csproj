@@ -16,7 +16,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>0.12.2</Version>
+    <Version>0.13.8</Version>
     
     <Authors>PZA</Authors>
     <Company>PZA</Company>
@@ -64,10 +64,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="tools\**;out\**" />
+    <Compile Remove="tools\**;out\**;net\**" />
     <!-- PZA's Meitou UI: the shared window library, compiled in (its own copy, state and patches). -->
     <Compile Include="..\..\PZAMeitouUi\src\*.cs" Link="PzaMeitouUi\%(Filename)%(Extension)" />
-    <None Remove="tools\**;out\**" />
+    <!-- PZA's Motion for Meitou: the shared procedural-animation maths (landings by impact speed), from the PZAMeitouMotion folder beside this repo -->
+    <Compile Include="..\..\PZAMeitouMotion\src\*.cs" Link="PzaMotion\%(Filename)%(Extension)" />
+    <None Remove="tools\**;out\**;net\**" />
     <None Include="meitou.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

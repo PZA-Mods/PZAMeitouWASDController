@@ -50,7 +50,7 @@ public static class StickSpeed
         /// <summary>One control tick with a steerable character <paramref name="lead"/> in <paramref name="leadMode"/>; <paramref name="tilt"/>
         /// is the stick's push while it steers, else 0.</summary>
         public void Tick(long tick, CharacterId lead, byte leadMode, float tilt, bool stickWalk, Func<CharacterId, byte?> modeOf,
-            List<Change> sends, List<string> counters)
+            List<Change> sends, List<string> counters, bool jogCap = false, bool keys = false)
         {
             if (!stickWalk || !(tilt > 0) || !float.IsFinite(tilt))
             {
@@ -81,7 +81,13 @@ public static class StickSpeed
             // Squad pace on (user, 2026-11-17: "Is there a way to handle that better"): the full push is squad pace itself, lighter pushes walk / jog.
             byte top = Chosen == SpeedMode.Group ? SpeedMode.Group : SpeedMode.Free;
             ZoneNow = Zone(tilt, ZoneNow);
-            byte want = ModeOf(ZoneNow, top);
+            // the keys (strafe's jog cap with W A S D, 2026-12-06): no zone, the chosen speed itself; a strafe caps a full run at jog
+            byte want = keys ? Chosen : ModeOf(ZoneNow, top);
+            if (jogCap && want == SpeedMode.Free)
+            {
+                want = SpeedMode.Run;
+                counters.Add("speed.strafe_cap");
+            }
             if (!settled || leadMode == want) { _sent ??= leadMode; return; }
 
             if (Step(leadMode, want) == 0) return;
@@ -144,17 +150,26 @@ public static class StickSpeed
     static readonly List<Change> s_sends = [];
     static readonly List<string> s_counters = [];
 
-    /// <summary>Each control tick (after the pad): <paramref name="tilt"/> is the stick's push while it steers, else 0.</summary>
-    public static void Tick(WorldSession session, CharacterSnapshot lead, float tilt)
+    /// <summary>Each control tick (after the pad): <paramref name="tilt"/> is the stick's push while it steers, else 0; <paramref
+    /// name="jogCap"/>: a strafe holds (StrafeHost), so a full run is capped at jog; with the keys (or the stick setting off) the machine then
+    /// holds the chosen speed itself, capped, and puts it back when the strafe ends.</summary>
+    public static void Tick(WorldSession session, CharacterSnapshot lead, float tilt, bool jogCap = false, bool padSteering = false) =>
+        Tick(SessionView.Of(session)!, lead, tilt, jogCap, padSteering);
+
+    public static void Tick(SessionView session, CharacterSnapshot lead, float tilt, bool jogCap = false, bool padSteering = false)
     {
         int was = s_machine.ZoneNow;
-        s_machine.Tick(session.World.Tick, lead.Id, lead.RunSpeed, tilt, Driver.Settings.StickWalk, id => ModeNow(session, id), s_sends, s_counters);
-        if (s_machine.Who == lead.Id && s_machine.ZoneNow >= 0) Trace(tilt, was, lead.RunSpeed);
+        bool keys = jogCap && (!padSteering || !Driver.Settings.StickWalk || !(tilt > 0));
+        s_machine.Tick(session.Tick, lead.Id, lead.RunSpeed, keys ? 1 : tilt, keys || Driver.Settings.StickWalk, id => ModeNow(session, id),
+            s_sends, s_counters, jogCap, keys);
+        if (!keys && s_machine.Who == lead.Id && s_machine.ZoneNow >= 0) Trace(tilt, was, lead.RunSpeed);
         Flush(session);
     }
 
     /// <summary>WASD Control off or no steerable character (Driver.OnTick): the character the stick last set gets its speed back.</summary>
-    public static void Off(WorldSession session)
+    public static void Off(WorldSession session) => Off(SessionView.Of(session)!);
+
+    public static void Off(SessionView session)
     {
         if (s_machine.Who is null) return;
         s_machine.Off(id => ModeNow(session, id), s_sends, s_counters);
@@ -165,9 +180,10 @@ public static class StickSpeed
     public static void Forget() => s_machine = new Machine();
 
     /// <summary>The mode of the player's character <paramref name="id"/> now, null when the game no longer has it as the player's.</summary>
-    static byte? ModeNow(WorldSession session, CharacterId id)
+    static byte? ModeNow(SessionView session, CharacterId id)
     {
-        foreach (var c in session.CurrentSnapshot.Characters)
+        if (session.CurrentSnapshot is not { } snap) return null;
+        foreach (var c in snap.Characters)
             if (c.Id == id) return c.IsPlayer ? c.RunSpeed : null;
         return null;
     }
@@ -177,13 +193,13 @@ public static class StickSpeed
     /// <summary>Whether the stick sent a speed change in the last few ticks (the speed probe's "changed by").</summary>
     public static bool SentLately(long tick) => tick - s_sentAt <= Settle;
 
-    static void Flush(WorldSession session)
+    static void Flush(SessionView session)
     {
         foreach (var c in s_sends)
         {
             int step = Step(c.From, c.To);
-            if (step != 0) session.World.Commands.Enqueue(new RunSpeedCommand(Targets(c.Id, c.To), step) { Tick = session.World.Tick });
-            if (step != 0) s_sentAt = session.World.Tick;
+            if (step != 0) session.Enqueue(new RunSpeedCommand(Targets(c.Id, c.To), step) { Tick = session.Tick });
+            if (step != 0) s_sentAt = session.Tick;
         }
         foreach (var name in s_counters) Counters.Add(name);
         s_sends.Clear();

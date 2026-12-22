@@ -24,6 +24,10 @@ public sealed class WasdControlMod : IMod
         if (plus >= 0) version = version[..plus];
 
         if (!Start(context.Harmony)) return;
+        Log.Line("WASD Control: " + Access.BindFrameState(context));   // 0.33.0+ PR #2698 public ModFrame UI/input state (falls back on <0.33.0)
+        // 0.13.0: the dials on Meitou's native interface (squad faces are Meitou's own live portraits); without it the old overlay drawing stays
+        try { context.AddUi(new DialsUi(context.Folder)); Log.Line("WASD Control: the dials draw on Meitou's native interface (live portraits)."); }
+        catch (Exception e) { Log.Exception("native dials", e); }
         // The first-person neck limit: the body turns on the spot past 90 degrees (NeckSystem).
         context.AddSystem("neck", _ => new NeckSystem(), SystemAnchor.AfterPart(StandardParts.Movement));
         // Falling off ledges (0.10.2): after the animation part, which holds Meitou's ragdolls, so the tracker reads where the body landed.
@@ -39,6 +43,9 @@ public sealed class WasdControlMod : IMod
             Log.Line(JumpOverPatch.Apply(context.Harmony));
             Log.Line(FirstPersonHead.Apply(context.Harmony));   // first person draws no head of its own (2026-11-29)       // the jump over leftover crossbow poses and stumbles where the clip is chosen
         }
+        // Strafe (2026-12-06): the facing held on the camera and the combat footwork out of a fight; optional, logged
+        Log.Line(StrafePatch.Apply(context.Harmony));
+        context.AddSystem("strafe", _ => new StrafeSystem(), SystemAnchor.AfterPart(StandardParts.Movement));
         Log.Line(RoofsIndoors.Apply(context.Harmony));   // roofs drawn indoors in the close views (2026-11-29)
         // manual weapon switching (2026-11-20): the choice per character and the patch on Fighter.Weapon
         Log.Line(WeaponChoiceSystem.Apply(context.Harmony));
@@ -67,6 +74,8 @@ public sealed class WasdControlMod : IMod
         PZA.MeitouUi.PzaUi.EachFrame = () => { WasdWindow.EachFrame(); SquadWheel.EachFrame(); ScreenWheel.EachFrame(); OrdersDial.EachFrame(); DialTime.EachFrame(); };
         WasdWindow.Setup();
         if (!PZA.MeitouUi.PzaUi.Install(context)) Log.Line(Strings.Get("log.ui_off"));
+        Admin.Register(context, version);
+        Log.Line(NetLink.TryInit(context));
         Log.Line(Strings.Format("log.loaded", version));
     }
 

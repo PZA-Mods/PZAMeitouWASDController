@@ -1,14 +1,14 @@
 // PZA's WASD Control (Meitou). Author: PZA. Licence: GPLv3 or later.
-// The Gun view with PZA's Air Combat (user 2026-12-04: "I want this to be compatible with WASD/Controller support (imagine sitting in this and
-// being instantly in the 3rd person view with its crosshair? Lol)"). Air Combat's public door, AirCombatApi (v1, its commit 95ff33f), is found by
+// The Gun view with Stobe's Foundry (user 2026-12-04: "I want this to be compatible with WASD/Controller support (imagine sitting in this and
+// being instantly in the 3rd person view with its crosshair? Lol)"). The Foundry's public door, FoundryApi (v1, its commit 95ff33f), is found by
 // type name: neither mod references the other. While the steered character mans a flak mount:
 // - the view goes to the Gun view at once: the camera behind the breech, looking along the barrel (the view it had comes back after);
 // - the mouse / right stick aim the gun (Aim each tick: a hold that lapses 30 ticks after the last call, then the gun's own aim and fire resume);
 // - left mouse / RT fire (Fire every tick while held: one shell per reload);
 // - the crosshair takes the hit chance's colour, with a reload bar under it;
-// - pad B or Shift+Enter leaves the gun (Air Combat's own "Leave the flak gun" works as before).
+// - pad B or Shift+Enter leaves the gun (the Foundry's own "Leave the flak gun" works as before).
 // No move order, jump or tumble while manning. Z / N still switch to the shoulder or first-person view (the gun's own aim takes over there).
-// With WASD Control off or Air Combat not installed nothing here runs.
+// With WASD Control off or the Foundry not installed nothing here runs.
 using System.Numerics;
 using System.Reflection;
 using HarmonyLib;
@@ -22,7 +22,7 @@ public static class GunRules
 {
     /// <summary>The boom behind the breech and the lift of the look point over it (world units, 10 to the metre).</summary>
     public const float Boom = 16f, Lift = 4f;
-    /// <summary>The view tilt range when Air Combat's limits are unusable: 85 degrees up to 5 degrees down (radians, positive looks down).</summary>
+    /// <summary>The view tilt range when the Foundry's limits are unusable: 85 degrees up to 5 degrees down (radians, positive looks down).</summary>
     public const float DefaultUp = -1.4835f, DefaultDown = 0.0873f;
 
     /// <summary>An angle wrapped into (-pi, pi]; 0 for a non-finite angle.</summary>
@@ -105,12 +105,19 @@ public static class GunRules
 
 public static class AirCombatLink
 {
-    public const string TypeName = "PZA.AirCombat.Meitou.AirCombatApi";
+    public const string TypeName = "PZA.AirCombat.Meitou.FoundryApi";
+    /// <summary>Its name before Foundry 0.17.43, tried second.</summary>
+    public const string OldTypeName = "PZA.AirCombat.Meitou.AirCombatApi";
+    /// <summary>Stobe's Foundry's API type when it is loaded (FoundryApi, or AirCombatApi in an older Foundry).</summary>
+    internal static Type? FindType() => AccessTools.TypeByName(TypeName) ?? AccessTools.TypeByName(OldTypeName);
 
     static bool s_resolved;
     static long s_probeAt;
     static int s_version;
     static MethodInfo? s_manning, s_pose, s_limits, s_aim, s_fire, s_reload, s_chance, s_leave, s_aiming, s_onSpot;
+    static MethodInfo? s_behemothRiding, s_behemothWeaponName, s_behemothWeaponNeedsAim, s_behemothFire;
+    static PropertyInfo? s_behemothWeaponCountProp;
+    static FieldInfo? s_behemothWeaponCountField;
 
     /// <summary>What the bind missed (empty: all there); for the log and the offline check.</summary>
     public static string Missing { get; private set; } = "";
@@ -124,6 +131,52 @@ public static class AirCombatLink
     public static Vector3 Pivot { get; private set; }
     /// <summary>The Gun view drives the gun now (the crosshair's tint, the clicks' rule, the pad's RT / B).</summary>
     public static bool GunActive => Mount != 0 && Driver.On && Views.Current == View.Gun;
+    /// <summary>
+    /// 0.12.2-test.4 (user 2026-12-12: "third person camera doesn't work with the guns?"): the player's hand is on the gun in the Gun view AND in
+    /// the over-the-shoulder and first-person views (before, those two let the gun aim itself: the mouse and RT did nothing). The Normal view
+    /// (the strategy camera) still leaves the gun to its crew rules.
+    /// </summary>
+    public static bool GunHand => Mount != 0 && Driver.On && Views.Current is View.Gun or View.Shoulder or View.First;
+
+    /// <summary>The shoulder / first-person eye the frame placed last (Driver.View; NaN: none yet), for the aim in those views.</summary>
+    public static Vector3 ViewEye = new(float.NaN);
+
+    /// <summary>How far the shoulder / first-person crosshair looks for the ground, u (300 m: past every gun's range).</summary>
+    public const float SightReach = 3000f, SightStep = 10f;
+
+    /// <summary>
+    /// The camera's (yaw, view pitch) that point the Gun view's sight (from <paramref name="sightEye"/>, the pivot + Lift) at the place the
+    /// shoulder / first-person crosshair sees on the ground (from <paramref name="eye"/> along the view's look). Null: the look meets no
+    /// ground within SightReach (the sky): the caller aims along the look itself. Pure, with the ground as a function (x, z) -> height.
+    /// </summary>
+    public static (float CamYaw, float ViewPitch)? SightFromView(Vector3 eye, float camYaw, float viewPitch, Vector3 sightEye, Func<float, float, float> groundAt)
+    {
+        if (!float.IsFinite(eye.X + eye.Y + eye.Z + camYaw + viewPitch + sightEye.X + sightEye.Y + sightEye.Z)) return null;
+        var look = -new Vector3(MathF.Cos(viewPitch) * MathF.Sin(camYaw), MathF.Sin(viewPitch), MathF.Cos(viewPitch) * MathF.Cos(camYaw));
+        float before = 0;
+        for (float s = SightStep; s <= SightReach; s += SightStep)
+        {
+            var p = eye + look * s;
+            float g;
+            try { g = groundAt(p.X, p.Z); } catch { g = float.NaN; }
+            if (!float.IsFinite(g) || p.Y > g) { before = s; continue; }
+            float lo = before, hi = s;
+            for (int k = 0; k < 12; k++)
+            {
+                float mid = 0.5f * (lo + hi);
+                var q = eye + look * mid;
+                float gq;
+                try { gq = groundAt(q.X, q.Z); } catch { gq = float.NaN; }
+                if (float.IsFinite(gq) && q.Y <= gq) hi = mid; else lo = mid;
+            }
+            var hit = eye + look * hi;
+            var n = hit - sightEye;
+            if (n.LengthSquared() < 1f) return null;
+            n = Vector3.Normalize(n);
+            return (MathF.Atan2(-n.X, -n.Z), MathF.Asin(Math.Clamp(-n.Y, -1f, 1f)));
+        }
+        return null;
+    }
 
     /// <summary>The input step's asks for the next tick: fire held, leave pressed.</summary>
     public static bool FireHeld, LeavePressed;
@@ -164,14 +217,14 @@ public static class AirCombatLink
         }
     }
 
-    /// <summary>Binds AirCombatApi once it is loaded (looked for again every 10 seconds until then; mods load in any order).</summary>
+    /// <summary>Binds FoundryApi once it is loaded (looked for again every 10 seconds until then; mods load in any order).</summary>
     static void Resolve()
     {
         if (s_resolved) return;
         long now = Environment.TickCount64;
         if (now - s_probeAt < 10_000 && s_probeAt != 0) return;
         s_probeAt = now;
-        var t = TypeOverride is not null ? TypeOverride() : AccessTools.TypeByName(TypeName);
+        var t = TypeOverride is not null ? TypeOverride() : FindType();
         if (t is null) return;
         Bind(t);
     }
@@ -193,6 +246,13 @@ public static class AirCombatLink
         s_leave = t.GetMethod("Leave", flags, [id]);
         s_aiming = t.GetProperty("Aiming", flags)?.GetGetMethod();   // version 2, optional: choosing a spot to shell
         s_onSpot = t.GetMethod("OnSpot", flags, [i]);                // version 3, optional: the gun has a spot order and shells it itself
+        // version 9, optional: Stobe Behemoth shoulder-mounted weapons radial
+        s_behemothRiding = t.GetMethod("BehemothRiding", flags, [id, typeof(int).MakeByRefType()]);
+        s_behemothWeaponCountProp = t.GetProperty("BehemothWeaponCount", flags);
+        s_behemothWeaponCountField = t.GetField("BehemothWeaponCount", flags);
+        s_behemothWeaponName = t.GetMethod("BehemothWeaponName", flags, [i]);
+        s_behemothWeaponNeedsAim = t.GetMethod("BehemothWeaponNeedsAim", flags, [i]);
+        s_behemothFire = t.GetMethod("BehemothFire", flags, [i, i, typeof(Vector3)]);
         var miss = new List<string>();
         if (s_manning is null) miss.Add("Manning");
         if (s_pose is null) miss.Add("MountPose");
@@ -215,6 +275,9 @@ public static class AirCombatLink
         s_resolved = false;
         s_probeAt = 0;
         s_manning = s_pose = s_limits = s_aim = s_fire = s_reload = s_chance = s_leave = s_aiming = s_onSpot = null;
+        s_behemothRiding = s_behemothWeaponName = s_behemothWeaponNeedsAim = s_behemothFire = null;
+        s_behemothWeaponCountProp = null;
+        s_behemothWeaponCountField = null;
         Missing = "";
         Mount = 0;
         s_wasManning = false;
@@ -227,7 +290,7 @@ public static class AirCombatLink
         try { return m.Invoke(null, args) is T r ? r : fallback; }
         catch (Exception e)
         {
-            Log.Exception("AirCombatApi." + m.Name, e);
+            Log.Exception("FoundryApi." + m.Name, e);
             return fallback;
         }
     }
@@ -241,6 +304,88 @@ public static class AirCombatLink
         if (!Call(s_manning, args, false)) return false;
         mount = args[1] is int m ? m : 0;
         return mount != 0;
+    }
+
+    /// <summary>True when FoundryApi v9+ Behemoth weapon hooks are bound.</summary>
+    public static bool HasBehemoth
+    {
+        get
+        {
+            Resolve();
+            return s_behemothRiding is not null && s_behemothFire is not null;
+        }
+    }
+
+    /// <summary>Whether <paramref name="id"/> is mounted on Stobe's shoulder now, and which behemoth id.</summary>
+    public static bool BehemothRiding(CharacterId id, out int behemothId)
+    {
+        behemothId = 0;
+        if (!HasBehemoth) return false;
+        var args = new object?[] { id, 0 };
+        if (!Call(s_behemothRiding, args, false)) return false;
+        behemothId = args[1] is int b ? b : 0;
+        return behemothId != 0;
+    }
+
+    /// <summary>Number of Stobe Behemoth weapons (8 in FoundryApi v9).</summary>
+    public static int BehemothWeaponCount
+    {
+        get
+        {
+            Resolve();
+            try
+            {
+                if (s_behemothWeaponCountProp?.GetValue(null) is int p && p > 0) return p;
+                if (s_behemothWeaponCountField?.GetValue(null) is int f && f > 0) return f;
+            }
+            catch (Exception) { }
+            return 8;
+        }
+    }
+
+    /// <summary>Display name of Stobe weapon <paramref name="index"/> (API string, falling back to local Strings).</summary>
+    public static string BehemothWeaponName(int index)
+    {
+        Resolve();
+        string? name = Call<string?>(s_behemothWeaponName, [index], null);
+        return !string.IsNullOrWhiteSpace(name) ? name : Strings.Get("behemoth.w" + index);
+    }
+
+    /// <summary>Whether Stobe weapon <paramref name="index"/> aims at the crosshair/ADS point (0..4) or triggers instantly (5..7).</summary>
+    public static bool BehemothWeaponNeedsAim(int index)
+    {
+        Resolve();
+        return Call(s_behemothWeaponNeedsAim, [index], index < 5);
+    }
+
+    /// <summary>Queues Stobe weapon <paramref name="weaponIndex"/> on <paramref name="behemothId"/> toward <paramref name="aimPoint"/>.</summary>
+    public static bool BehemothFire(int behemothId, int weaponIndex, Vector3 aimPoint) =>
+        HasBehemoth && Call(s_behemothFire, [behemothId, weaponIndex, aimPoint], false);
+
+    /// <summary>Behemoth id the currently controlled player character is riding, or 0.</summary>
+    public static int RidingBehemoth(object player)
+    {
+        if (!HasBehemoth) return 0;
+        var lead = Driver.ControlledId ?? Access.GetFollow(player);
+        return lead is { } id && BehemothRiding(id, out int bid) ? bid : 0;
+    }
+
+    /// <summary>Fires Stobe weapon <paramref name="weaponIndex"/> from the radial menu at the crosshair/ADS aim point (or instantly for Stomp/Sweep/Roar).</summary>
+    public static bool FireBehemothFromRadial(object player, int weaponIndex)
+    {
+        if (!HasBehemoth) return false;
+        if ((Driver.ControlledId ?? Access.GetFollow(player)) is not { } lead) return false;
+        if (!BehemothRiding(lead, out int bid)) return false;
+        Vector3 aim = Vector3.Zero;
+        if (BehemothWeaponNeedsAim(weaponIndex))
+        {
+            if (CarbineLink.PickAimPoint(player, lead) is { } pt && float.IsFinite(pt.X)) aim = pt;
+            else if (Access.View(player)?.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Id == lead) is { } snap) aim = snap.Position;
+        }
+        bool ok = BehemothFire(bid, weaponIndex, aim);
+        Counters.Add(ok ? "behemoth.fire." + weaponIndex : "behemoth.fire_failed." + weaponIndex);
+        if (ok) Access.Notice(player, Strings.Format("notice.behemoth_fire", BehemothWeaponName(weaponIndex)));
+        return ok;
     }
 
     /// <summary>WASD Control off or a new world: nothing is manned for the view; the view itself is the driver's.</summary>
@@ -260,10 +405,10 @@ public static class AirCombatLink
     {
         int mount = 0;
         bool manning = gunner is { } g && Manning(g, out mount);
-        // Air Combat 0.8.1 (user 2026-12-08: "Shell here ... put me into 3rd/1st person mode and wouldn't let me mark a location"): while a spot
+        // Foundry 0.8.1 (user 2026-12-08: "Shell here ... put me into 3rd/1st person mode and wouldn't let me mark a location"): while a spot
         // is being chosen the Gun view stays out; it comes when the choice is over
         if (manning && Call(s_aiming, [], false)) { manning = false; Counters.Add("gun.aiming_skip"); }
-        // Air Combat 0.8.2 (user 2026-12-09: "the character will just man the gun ... and then it does nothing unless you fire"): a gun with a spot
+        // Foundry 0.8.2 (user 2026-12-09: "the character will just man the gun ... and then it does nothing unless you fire"): a gun with a spot
         // order shells it by itself; the Gun view's held aim would take that from it, so the view stays out until the order is ceased
         if (manning && Call(s_onSpot, [mount], false)) { manning = false; Counters.Add("gun.spot_skip"); }
         var (next, saved) = GunRules.Transition(manning, s_wasManning, Views.Current, s_saved);
@@ -287,9 +432,21 @@ public static class AirCombatLink
         HitChance = Call(s_chance, [mount], 0f);
         Reload = Call(s_reload, [mount], 0f);
         Counters.Add("gun.manning");
-        if (Views.Current != View.Gun) return true;   // the shoulder / first-person view: the gun aims itself
-
         var rig = session.Camera.Strategy;
+        if (Views.Current != View.Gun)
+        {
+            if (!GunHand) return true;   // the Normal view: the gun aims itself
+            // 0.12.2-test.4: the shoulder / first-person view aims the gun at what its crosshair sees on the ground (the sight's angles from the
+            // pivot, so Stobe's Foundry lays its shot on that point); on the sky, along the look
+            float refY = ViewEye.Y;
+            var sightEye = Pivot + new Vector3(0, GunRules.Lift, 0);
+            var (cy, vp) = SightFromView(ViewEye, rig.Yaw, Views.Pitch, sightEye, (x, z) => Access.EyeGroundAt(session.Camera, x, z, refY))
+                is { } s ? s : (rig.Yaw, Views.Pitch);
+            if (Call(s_aim, [mount, GunRules.GunYaw(cy), GunRules.GunPitch(vp)], false)) Counters.Add("gun.aim_view");
+            FireAndLeave(session, mount, gunner, fire, leave);
+            return true;
+        }
+
         if (TestHook.Live && TestHook.GunAim is { } test)
         {
             // the headless run's aim: the view turns to it, so the picture shows what the gun aims at
@@ -299,18 +456,29 @@ public static class AirCombatLink
         }
         float yaw = GunRules.GunYaw(rig.Yaw), pitch = GunRules.GunPitch(Views.Pitch);
         if (Call(s_aim, [mount, yaw, pitch], false)) Counters.Add("gun.aim");
+        FireAndLeave(session, mount, gunner, fire, leave);
+        return true;
+    }
+
+    static void FireAndLeave(WorldSession session, int mount, CharacterId? gunner, bool fire, bool leave)
+    {
         if (fire && Call(s_fire, [mount], false))
         {
             Counters.Add("gun.fire");
             Log.Line(Strings.Format("log.gun_fire", mount));
         }
-        else if (fire) Counters.Add("gun.fire_refused");   // asked, but Air Combat's Fire said no (reloading, no ammo, a missing call)
-        if (leave && gunner is { } who && Call(s_leave, [who], false))
+        else if (fire) Counters.Add("gun.fire_refused");   // asked, but the Foundry's Fire said no (reloading, no ammo, a missing call)
+        if (leave && gunner is { } who)
         {
-            Counters.Add("gun.leave_asked");
-            Log.Line(Strings.Format("log.gun_leave", mount));
+            // 0.12.3-strafe.7: on a vehicle-mounted gun (Gun Hauler / Flak Hauler), Foundry's Leave cannot unseat a VehicleFramework rider,
+            // so the next tick re-assigns the gunner and snaps back into Gun view; leave the vehicle seat too when riding.
+            if (VehicleDrive.Role != RideRole.None) VehicleLink.Leave(session, who);
+            if (Call(s_leave, [who], false))
+            {
+                Counters.Add("gun.leave_asked");
+                Log.Line(Strings.Format("log.gun_leave", mount));
+            }
         }
-        return true;
     }
 
     /// <summary>Starting to man a gun: the view looks along the barrel, with the gun's tilt range.</summary>

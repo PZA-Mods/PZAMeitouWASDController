@@ -68,6 +68,30 @@ public static class VehicleRules
     /// <summary>The body length used for distances, held in range (MinLength for a broken one).</summary>
     public static float Length(float length) => float.IsFinite(length) ? Math.Clamp(length, MinLength, MaxLength) : MinLength;
 
+    /// <summary>
+    /// A ground or water vehicle's point (0.12.3, play test 2026-12-13: "S doesn't seem to reverse a vehicle"): VehicleFramework's hand-steered
+    /// driver (VehicleDriver.Direct) measures the point from the body's edge, stops within 10 units, gives its full speed from 100, and BACKS UP
+    /// only to a point behind it within those 100; a farther one behind is turned round to going ahead. The 600-unit flight point made every S a
+    /// U-turn. So on the ground the point is GroundStop + push x (GroundFull - GroundStop) past the body: the push is the speed, and a pull
+    /// backs the vehicle.
+    /// </summary>
+    public const float GroundStop = 12f, GroundFull = 85f;
+
+    /// <summary>A ground or water vehicle's point: along <paramref name="dir"/>, half the body's length plus the push's share of GroundStop..GroundFull.</summary>
+    public static Vector3? GroundTarget(Vector3 pos, Vector2 dir, float length)
+    {
+        if (!Finite(pos) || !Finite(dir)) return null;
+        float push = Push(dir);
+        if (push < DeadPush) return null;
+        var u = Vector2.Normalize(dir);
+        float d = Length(length) / 2 + GroundStop + push * (GroundFull - GroundStop);
+        return new Vector3(pos.X + u.X * d, pos.Y, pos.Z + u.Y * d);
+    }
+
+    /// <summary>Whether the push points behind the vehicle (more than a right angle off its nose): the framework then backs up.</summary>
+    public static bool Behind(Vector2? forward, Vector2 dir) =>
+        forward is { } f && Finite(f) && Finite(dir) && f.LengthSquared() > 1e-6f && Push(dir) >= DeadPush && Vector2.Dot(Vector2.Normalize(dir), Vector2.Normalize(f)) < 0;
+
     /// <summary>How far ahead the point goes for this push and body length: the push's share of FullAhead, never nearer than MinLengths bodies.</summary>
     public static float Distance(float push, float length)
     {
@@ -118,7 +142,18 @@ public static class VehicleRules
 
 /// <summary>A framework vehicle as WASD sees it this frame.</summary>
 public sealed record VehicleSeen(int Id, Vector3 Position, float Length, bool Air, string Mode, string Phase, float Speed, bool Usable, bool Destroyed,
-    CharacterId[] Riders, int DriverSeat, bool HasGoal);
+    CharacterId[] Riders, int DriverSeat, bool HasGoal)
+{
+    /// <summary>The ramp is down or on its way (a parked air vehicle waits for it before the rotor starts: FlightPilot.Parked).</summary>
+    public bool RampDown { get; init; }
+    /// <summary>For the take-off's log line: broken, held, stranded, the rotor's spin 0..1 (NaN: not read).</summary>
+    public bool Broken { get; init; }
+    public bool Held { get; init; }
+    public bool Stranded { get; init; }
+    public float Rotor { get; init; } = float.NaN;
+    /// <summary>The nose's way on the ground (world x, z; null when the rotation was not read): for the reverse counter.</summary>
+    public Vector2? Forward { get; init; }
+}
 
 /// <summary>The run-time link to VehicleFramework: its published views and the orders WASD sends.</summary>
 public static class VehicleLink
@@ -129,8 +164,8 @@ public static class VehicleLink
     static bool s_broken;
     static MethodInfo? s_extra;
     static PropertyInfo? s_all, s_id, s_idValue, s_def, s_size, s_medium, s_driverSeat, s_pos, s_riders, s_speed, s_usable, s_destroyed,
-        s_flight, s_mode, s_phase, s_goal;
-    static ConstructorInfo? s_newId, s_board, s_leave, s_flightOrder;
+        s_flight, s_mode, s_phase, s_goal, s_rampDown, s_rampLowered, s_vBroken, s_held, s_stranded, s_rotor, s_rotation;
+    static ConstructorInfo? s_newId, s_board, s_leave, s_flightOrder, s_rampOrder;
     static Type? s_modeType;
 
     /// <summary>The offline check's stand-in for the type lookup (null: the real one).</summary>
@@ -152,7 +187,7 @@ public static class VehicleLink
         s_resolved = true;
         try
         {
-            Type? id = Find("VehicleId"), board = Find("BoardOrder"), leave = Find("LeaveVehicleOrder"), fly = Find("FlightModeOrder");
+            Type? id = Find("VehicleId"), board = Find("BoardOrder"), leave = Find("LeaveVehicleOrder"), fly = Find("FlightModeOrder"), ramp = Find("RampOrder");
             s_modeType = Find("FlightMode");
             var list = typeof(IReadOnlyList<CharacterId>);
             s_newId = id?.GetConstructor([typeof(int)]);
@@ -160,6 +195,7 @@ public static class VehicleLink
             s_board = id is null ? null : board?.GetConstructor([list, id]);
             s_leave = leave?.GetConstructor([list]);
             s_flightOrder = id is null || s_modeType is null ? null : fly?.GetConstructor([id, s_modeType]);
+            s_rampOrder = id is null ? null : ramp?.GetConstructor([id, typeof(bool)]);   // optional: only to raise a ramp before a take-off
             var extra = snapshotType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
                 .FirstOrDefault(m => m.Name == "Extra" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0);
             s_all = views.GetProperty("All");
@@ -191,8 +227,8 @@ public static class VehicleLink
         s_broken = false;
         s_extra = null;
         s_all = s_id = s_idValue = s_def = s_size = s_medium = s_driverSeat = s_pos = s_riders = s_speed = s_usable = s_destroyed = null;
-        s_flight = s_mode = s_phase = s_goal = null;
-        s_newId = s_board = s_leave = s_flightOrder = null;
+        s_flight = s_mode = s_phase = s_goal = s_rampDown = s_rampLowered = s_vBroken = s_held = s_stranded = s_rotor = s_rotation = null;
+        s_newId = s_board = s_leave = s_flightOrder = s_rampOrder = null;
         s_modeType = null;
     }
 
@@ -226,22 +262,33 @@ public static class VehicleLink
         s_id ??= t.GetProperty("Id"); s_def ??= t.GetProperty("Definition"); s_pos ??= t.GetProperty("Position"); s_riders ??= t.GetProperty("Riders");
         s_speed ??= t.GetProperty("Speed"); s_usable ??= t.GetProperty("Usable"); s_destroyed ??= t.GetProperty("Destroyed");
         s_flight ??= t.GetProperty("Flight"); s_goal ??= t.GetProperty("Goal");
+        s_rampDown ??= t.GetProperty("RampDown"); s_rampLowered ??= t.GetProperty("RampLowered"); s_vBroken ??= t.GetProperty("Broken");
+        s_held ??= t.GetProperty("Held"); s_stranded ??= t.GetProperty("Stranded"); s_rotation ??= t.GetProperty("Rotation");
         if (s_id?.GetValue(v) is not { } idBox || s_idValue!.GetValue(idBox) is not int id || s_def?.GetValue(v) is not { } def
             || s_pos?.GetValue(v) is not Vector3 pos) return null;
         var dt = def.GetType();
         s_size ??= dt.GetProperty("Size"); s_medium ??= dt.GetProperty("Medium"); s_driverSeat ??= dt.GetProperty("DriverSeat");
         float length = s_size?.GetValue(def) is Vector3 size ? size.Z : VehicleRules.MinLength;
         string mode = "", phase = "";
+        float rotor = float.NaN;
         if (s_flight?.GetValue(v) is { } flight)
         {
             s_mode ??= flight.GetType().GetProperty("Mode");
             s_phase ??= flight.GetType().GetProperty("Phase");
+            s_rotor ??= flight.GetType().GetProperty("Rotor");
             mode = s_mode?.GetValue(flight)?.ToString() ?? "";
             phase = s_phase?.GetValue(flight)?.ToString() ?? "";
+            if (s_rotor?.GetValue(flight) is float r) rotor = r;
         }
         return new VehicleSeen(id, pos, length, s_medium?.GetValue(def)?.ToString() == "Air", mode, phase, s_speed?.GetValue(v) is float sp ? sp : 0,
             s_usable?.GetValue(v) is not false, s_destroyed?.GetValue(v) is true, s_riders?.GetValue(v) as CharacterId[] ?? [],
-            s_driverSeat?.GetValue(def) is int ds ? ds : 0, s_goal?.GetValue(v) is not null);
+            s_driverSeat?.GetValue(def) is int ds ? ds : 0, s_goal?.GetValue(v) is not null)
+        {
+            RampDown = s_rampDown?.GetValue(v) is true || s_rampLowered?.GetValue(v) is float rl && rl > 0,
+            Broken = s_vBroken?.GetValue(v) is true, Held = s_held?.GetValue(v) is true, Stranded = s_stranded?.GetValue(v) is true, Rotor = rotor,
+            // the framework's vehicle space has z forward: the nose's way is +z turned by the body's rotation
+            Forward = s_rotation?.GetValue(v) is Quaternion q && Vector3.Transform(Vector3.UnitZ, q) is var f ? new Vector2(f.X, f.Z) : null,
+        };
     }
 
     static bool Send(WorldSession session, Func<object> make, string what)
@@ -270,6 +317,10 @@ public static class VehicleLink
     /// <summary>Whether the framework's pilot is patched for hands (VehicleHandsPatch), asked again every call until it is (the framework may load after us).</summary>
     public static bool HandsOn => VehicleHandsPatch.Installed || VehicleHandsPatch.TryApply();
 
+    /// <summary>Raises (or lowers) the vehicle's ramp; false without the framework's RampOrder.</summary>
+    public static bool Ramp(WorldSession session, int vehicle, bool lower) =>
+        s_rampOrder is not null && Send(session, () => s_rampOrder.Invoke([s_newId!.Invoke([vehicle]), lower]), lower ? "ramp_down" : "ramp_up");
+
     public static bool FlightMode(WorldSession session, int vehicle, bool hover) =>
         s_flightOrder is not null && Send(session, () => s_flightOrder.Invoke([s_newId!.Invoke([vehicle]), Enum.Parse(s_modeType!, hover ? "Hover" : "Land")]),
             hover ? "hover" : "land");
@@ -289,7 +340,7 @@ public static class VehicleDrive
 
     static long s_lastSent = long.MinValue, s_handsSent = long.MinValue;
     static Vector3 s_lastSteer;
-    static bool s_moving, s_handsHeld;
+    static bool s_moving, s_handsHeld, s_reverseLogged;
     static int s_vehicle;
 
     public static void Reset()
@@ -299,7 +350,7 @@ public static class VehicleDrive
         InAir = CanBoard = false;
         s_lastSent = s_handsSent = long.MinValue;
         s_lastSteer = default;
-        s_moving = s_handsHeld = false;
+        s_moving = s_handsHeld = s_reverseLogged = false;
         s_vehicle = 0;
     }
 
@@ -414,6 +465,8 @@ public static class VehicleDrive
                     // taking the controls: the route ends, and Hover is the mode, so it does not land at the end of an old one
                     session.World.Commands.Enqueue(new StopCommand([lead.Id]) { Tick = now });
                     if (mine.Mode != "Hover") VehicleLink.FlightMode(session, mine.Id, hover: true);
+        // a parked air vehicle waits for its ramp to come up before the rotor starts (FlightPilot.Parked): raise it with the take-off
+        if (mine.RampDown && VehicleLink.Ramp(session, mine.Id, lower: false)) Log.Line(Strings.Format("log.vehicle_ramp_up", mine.Id));
                     s_moving = false;
                     Counters.Add("vehicle.hands_take");
                     Log.Line(Strings.Format("log.hands_take", mine.Id));
@@ -450,6 +503,11 @@ public static class VehicleDrive
                 Counters.Add("vehicle.lifting_kept");   // the take-off goes on: a stop now would park it again
                 if (mine.Phase == "Parked" && s_lastSent != long.MinValue && (now - s_lastSent) * (double)session.World.TickSeconds > 2)
                 {
+                    // the pilot never started: say what the framework shows (2026-12-10 play test: "It shows text that we're taking off but
+                    // never does"), once per take-off
+                    Counters.Add("vehicle.takeoff_stuck");
+                    Log.Line(Strings.Format("log.vehicle_still_parked", mine.Id, mine.HasGoal, mine.RampDown, mine.Broken, mine.Held, mine.Stranded,
+                        float.IsNaN(mine.Rotor) ? "?" : mine.Rotor.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), mine.Mode, mine.Usable));
                     s_moving = false;   // still parked 2 s after the order (too heavy, ramp down): nothing to stop, the next push starts afresh
                     s_lastSent = long.MinValue;
                 }
@@ -469,9 +527,17 @@ public static class VehicleDrive
             Counters.Add("vehicle.held");
             return true;
         }
-        if (VehicleRules.Target(mine.Position, dir, mine.Length) is not { } target) return true;
-        session.World.Commands.Enqueue(new MoveOrder([lead.Id], target) { Tick = now });
+        // an air vehicle's point stays far (its pilot flies at it); a ground or water vehicle's sits within the framework's direct-control
+        // band, so a pull behind backs it up instead of turning it round (VehicleRules.GroundTarget)
+        var target = mine.Air ? VehicleRules.Target(mine.Position, dir, mine.Length) : VehicleRules.GroundTarget(mine.Position, dir, mine.Length);
+        if (target is null) return true;
+        session.World.Commands.Enqueue(new MoveOrder([lead.Id], target.Value) { Tick = now });
         Counters.Add("vehicle.steer");
+        if (!mine.Air && VehicleRules.Behind(mine.Forward, dir))
+        {
+            Counters.Add("vehicle.reverse");
+            if (!s_reverseLogged) { s_reverseLogged = true; Log.Line(Strings.Format("log.vehicle_reverse", mine.Id)); }
+        }
         s_lastSent = now;
         s_moving = true;
         return true;

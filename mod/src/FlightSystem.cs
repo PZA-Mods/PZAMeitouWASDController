@@ -18,7 +18,10 @@ namespace PZA.WASDControl.Meitou;
 public enum FlightAsk { Toggle, Steer, Bail }
 
 /// <summary>Toggle controlled flight for <see cref="Id"/>, steer it in 3D, or bail out into a fall.</summary>
-public sealed record FlightCommand(CharacterId Id, FlightAsk Ask, Vector3 Steer = default, bool Boost = false) : SimCommand;
+public sealed record FlightCommand(CharacterId Id, FlightAsk Ask, Vector3 Steer = default, bool Boost = false) : SimCommand
+{
+    public bool Steered { get; init; }
+}
 
 public sealed class FlightSystem : ITickSystem, IStateHashed
 {
@@ -57,8 +60,19 @@ public sealed class FlightSystem : ITickSystem, IStateHashed
     /// <summary>Whether <paramref name="id"/> is in controlled flight in <paramref name="world"/>.</summary>
     public static bool Flying(object world, CharacterId id) => Of(world) is { _active: true } s && s._id == id;
 
+    public static CharacterId[] ActiveIds(World world) => Of(world) is { _active: true } s ? [s._id] : [];
+    public static void ResetWorld(World world) { if (Of(world) is { _active: true } s) s._active = false; }
+
     /// <summary>Current flight state in <paramref name="world"/>, or null when nobody is flying.</summary>
     public static FlightState? Now(object world) => Of(world) is { _active: true } s ? s._s : null;
+
+    float _above = float.NaN;
+    bool _fromGround;
+    /// <summary>Seconds since a take-off from the ground (the take-off clip's clock); NaN when flight started in the air or is not on.</summary>
+    public static float TakeoffAge(object world, CharacterId id) =>
+        Of(world) is { _active: true, _fromGround: true } s && s._id == id ? s._s.Age : float.NaN;
+    /// <summary>The flyer's height above the ground under it (world units, 10 per metre) at its last tick; NaN when unknown or not flying.</summary>
+    public static float AboveGround(object world, CharacterId id) => Of(world) is { _active: true } s && s._id == id ? s._above : float.NaN;
 
     /// <summary>Current 3D attitude (Yaw, Pitch, Roll) for <paramref name="id"/>, or null when not flying (consumed by FlightVisual in Phase 3).</summary>
     public static FlightAttitude? Attitude(object world, CharacterId id) =>
@@ -127,6 +141,7 @@ public sealed class FlightSystem : ITickSystem, IStateHashed
 
         float ground = GroundUnder(world, next.At, next.At.Y + 12f);
         next = FlightRules.ClampBounds(next, WorldLayout.HalfWorldSize, ground);
+        _above = float.IsFinite(ground) ? next.At.Y - ground : float.NaN;   // the flight clips' landing reach reads it (2026-12-11)
 
         if (FlightRules.Landed(next.At.Y, ground) && !FlightRules.MayLand(next.Age, _openY, ground))
         {
@@ -204,9 +219,10 @@ public sealed class FlightSystem : ITickSystem, IStateHashed
         int slot = -1;
         CharacterCold? cold = null;
         if (_active) why = _id == f.Id ? "already" : "other";
+        else if (Admin.IsWorldOff(world)) why = "world_off";
         else if (!table.TryResolveNext(f.Id, out slot) || (cold = table.Cold(slot)) is null) why = "gone";
         else if (!cold.IsPlayer) why = "not_player";
-        else if (!TumbleSystem.SteeredIs(f.Id)) why = "not_steered";
+        else if (!f.Steered && !TumbleSystem.SteeredIs(f.Id)) why = "not_steered";
         else if (!cold.CarriedBy.IsNone || cold.InSomething != default) why = "not_free";
         else if (cold.Medical is not { Dead: false, Incapacitated: false }) why = "down";
 
@@ -226,6 +242,7 @@ public sealed class FlightSystem : ITickSystem, IStateHashed
 
             _s = FlightRules.Takeoff(feet, initVel, n.Yaw, fromGround);
             (_active, _id, _openY, _steer, _boost, _landAt) = (true, f.Id, feet.Y, Vector3.Zero, false, null);
+            _fromGround = fromGround;
             _started++;
             if (float.IsFinite(ground) && feet.Y - ground <= 35f)
                 FlightVisual.QueueDust(new Vector3(feet.X, ground, feet.Z), takeoff: true, wet: ground <= WorldWater.Height + 4f);
@@ -275,7 +292,7 @@ public sealed class FlightSystem : ITickSystem, IStateHashed
         {
             case GlideRules.LetGo.Tumble:
                 End(why);
-                world.Commands.Enqueue(new TumbleCommand(id, vel) { Tick = world.Tick + 1 });
+                world.Commands.Enqueue(new TumbleCommand(id, vel) { Tick = world.Tick + 1, Steered = true });
                 Counters.Add("flight.bail_tumble");
                 return;
             case GlideRules.LetGo.Land:
@@ -310,11 +327,13 @@ public sealed class FlightSystem : ITickSystem, IStateHashed
         if (world.Characters.TryResolveNext(_id, out int slot)) global::Meitou.Simulation.Ai.TaskStart.Stand(world.Characters, slot);
         Counters.Add("flight.centre_moved");
         float secs = _s.Age;
+        var vel = _s.Velocity;
+        float skipped = _s.At.Y - at.Y;
         var id = _id;
         End("landed");
         (_landAt, _landId) = (spot, id);
         FlightVisual.QueueDust(spot, takeoff: false, wet: spot.Y <= WorldWater.Height + 4f);
-        JumpSystem.Land(world, id, world.Tick + 1);
+        Landings.Report(world, id, vel, skipped, spot, "flight");   // the clip (soft / hard) or a knockdown tumble, by impact speed
         Log.Line(Strings.Format("log.flight_land", id.Slot, secs, Vector3.Distance(at, spot) / 10f));
     }
 

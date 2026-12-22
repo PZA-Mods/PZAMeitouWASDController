@@ -1,6 +1,13 @@
-# PZA's WASD & Controller Support for Meitou (beta 0.12.2)
+# PZA's WASD & Controller Support for Meitou (beta 0.13.8)
 
-**Version 0.12.2 (beta):** a hotfix for the Meitou 0.27.1 nightlies, where the mod stayed off, and the views' crosshair draws again there. **0.12.1 (2026-12-10):** The flying update: a glider, controlled flight and vehicles, plus a new jump key.
+**Version 0.13.8 (beta, 2026-12-21). Needs Meitou 0.33.0 or newer;** checked on 0.33.0 through 0.44.0.
+
+- **Beds, cages and playing dead:** you can get out with WASD on. Let go of the keys or stick, then hold a direction. A locked cage tells you to right-click for the menu (Pick Lock).
+- **Gates:** the camera no longer jumps up when you walk under one, in third or first person. The same goes for houses dug into a hillside in third person.
+- **Black walls and missing ceilings:** buildings keep their real walls, ceilings and beams in the close views, also while the free camera, a conversation or Photo Mode has the view.
+- **Since 0.12.5:** Y cycles the camera views and X opens the inventory; hold LB and use the D-pad to page through screens, stances, tasks, weapons and vehicles; dials on Meitou's own interface; the Scrap Carbine with Stobe's Foundry; a setting to hide your own head in first person; Shift+F also works with WASD off.
+
+**0.12.2:** a hotfix for the Meitou 0.27.1 nightlies, where the mod stayed off, and the views' crosshair draws again there. **0.12.1 (2026-12-10):** The flying update: a glider, controlled flight and vehicles, plus a new jump key.
 
 **0.12.1:** getting in and out of a vehicle moved from Shift+O to **Shift+Enter**, so Shift+O is LEAF on Meitou's window key alone.
 
@@ -110,18 +117,17 @@ CONTROL (on / off, camera view, look speed, invert, shoulder side, time under a 
 on **Settings > Mods** under the mod's row.
 
 ## Requires
-**Meitou 0.20.1 or newer** (0.12.1 checked on 0.20.1, 0.27.0 and the 0.27.1 nightlies). **Linux:** 0.12.1 loads against Meitou 0.27.0's Linux build (every game member it uses is there; the build carries the controller library), but nobody has played it on Linux yet: reports welcome. On a newer Meitou that lacks something it needs, it stays off and its
-log line says what is missing.
+**Meitou 0.33.0 or newer** (0.13.8 checked on 0.33.0 through 0.44.0). **Linux and Steam Deck:** not tested; reports are welcome.
 
 ## Install
 - **Workshop:** subscribe, then tick **PZAWASDControlMeitou** in Meitou's mod list.
-- **By hand (GitHub):** unpack `PZAWASDControl.Meitou-0.11.0-beta.zip` into Kenshi's folder (`Kenshi\mods\PZAWASDControl\`), then tick
+- **By hand (GitHub):** unpack `PZAWASDControl.Meitou-0.13.8-beta.zip` into Kenshi's folder (`Kenshi\mods\PZAWASDControl\`), then tick
   **PZAWASDControl** in Meitou's mod list.
 - No items or world data; load order doesn't matter. Safe to remove at any time.
 
 ## This is a beta
 The basics (walking, stairs, the views, the controller, ZR, the squad and screens dials, "Follow me!") were played a lot. **This build
-(0.11.0) passed its offline checks on Meitou 0.20.1, 0.21.0 and 0.22.1, its fuzz tests and headless runs on 0.22.1; its newest parts are not played much yet:** the
+(0.13.8) passed its offline checks on Meitou 0.33.0 through 0.44.0 and test runs on 0.44.0; its newest parts are not played much yet:** the bed, gate and ceiling fixes, the
 orders dial on LB + RB, A's safe action, time slowing under a dial, the line of prompts at the top, and the checks after each pick. Tell us
 how they feel.
 

@@ -70,9 +70,8 @@ public static class OrdersDial
     /// <summary>Sets the steered character's weapon choice (the dial's Weapons page and the window's Weapon row).</summary>
     public static void PickWeapon(object player, WeaponPick pick)
     {
-        if (Me(player) is not { } me) return;
-        var world = Access.Session(player).World;
-        world.Commands.Enqueue(new WeaponPickCommand(me.Id, pick) { Tick = world.Tick });
+        if (Me(player) is not { } me || Access.View(player) is not { } sv) return;
+        sv.Enqueue(new WeaponPickCommand(me.Id, pick) { Tick = sv.Tick });
         Counters.Add("weapon.asked");
     }
 
@@ -82,8 +81,8 @@ public static class OrdersDial
     /// <summary>The controlled character's Fighter (its back and hip weapons), or null.</summary>
     static global::Meitou.Simulation.Combat.Fighter? Fighter(object player)
     {
-        if (Me(player) is not { } me) return null;
-        var table = Access.Session(player).World.Characters;
+        if (Me(player) is not { } me || Access.View(player)?.LocalWorld is not { } world) return null;
+        var table = world.Characters;
         return table.TryResolveNext(me.Id, out int slot) ? table.Cold(slot)?.Fighter : null;
     }
 
@@ -102,11 +101,11 @@ public static class OrdersDial
         Expect: p => Me(p) is { } me ? Flipped(me.Id, o, me.Orders.HasFlag(o)) : null);
 
     static Func<object, bool> Flipped(CharacterId id, CharacterOrders o, bool was) =>
-        p => Access.Session(p).CurrentSnapshot.Characters.FirstOrDefault(c => c.Id == id) is { } c && c.Orders.HasFlag(o) != was;
+        p => Access.View(p)?.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Id == id) is { } c && c.Orders.HasFlag(o) != was;
 
     /// <summary>The controlled character now (null without one).</summary>
     public static CharacterSnapshot? Me(object player) =>
-        Driver.ControlledId is { } id ? Access.Session(player).CurrentSnapshot.Characters.FirstOrDefault(c => c.Id == id) : null;
+        Driver.ControlledId is { } id ? Access.View(player)?.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Id == id) : null;
 
     /// <summary>The RemoveJob commands that clear a list of <paramref name="count"/> jobs: the last index first (0.9.24).</summary>
     public static IEnumerable<global::Meitou.Simulation.Production.RemoveJob> ClearCommands(CharacterId who, int count, long tick)
@@ -116,10 +115,9 @@ public static class OrdersDial
 
     static void ClearJobs(object player)
     {
-        if (Me(player) is not { } me) return;
-        var world = Access.Session(player).World;
+        if (Me(player) is not { } me || Access.View(player) is not { } sv) return;
         int n = 0;
-        foreach (var c in ClearCommands(me.Id, me.Jobs.Count, world.Tick)) { world.Commands.Enqueue(c); n++; }
+        foreach (var c in ClearCommands(me.Id, me.Jobs.Count, sv.Tick)) { sv.Enqueue(c); n++; }
         Log.Line(Strings.Format("log.jobs_cleared", n));
     }
 }

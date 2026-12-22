@@ -111,7 +111,7 @@ public static class SafeExtra
     static CharacterSnapshot? Person(object player, System.Numerics.Vector2 p)
     {
         if ((Access.CharacterAt(player, p) ?? Clicks.PersonNear(player, p)) is not { } id) return null;
-        var t = Access.Session(player).CurrentSnapshot.Characters.FirstOrDefault(c => c.Id == id);
+        var t = Access.View(player)?.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Id == id);
         return t is null || t.Id == Driver.ControlledId ? null : t;
     }
 
@@ -119,8 +119,8 @@ public static class SafeExtra
     internal static void Draw(DebugOverlay o, int w, int h)
     {
         if (s_line.Length == 0 || !Look.On) return;
-        float s = h / 1080f;
-        SquadWheel.Centred(o, s_line, w / 2f, h / 2f + 34 * s, SquadWheel.Ink, 0.9f * s);
+        float s = MathF.Max(1f, h / 1080f);
+        SquadWheel.Centred(o, s_line, w / 2f, h / 2f + 34 * s, SquadWheel.Ink, 1.05f * s);
         o.Flush(w, h);
     }
 }

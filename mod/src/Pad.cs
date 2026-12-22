@@ -95,7 +95,29 @@ public static class Pad
 
         double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
         var used = s_gate.Feed(raw, now);
-        if (s_gate.Noisy) Drop("log.pad_noise", "pad.dropped_noise");
+        if (s_gate.JustMasked != 0 && !s_gate.Noisy)
+        {
+            string names = Names(s_gate.JustMasked);
+            Log.Line(Strings.Format("log.pad_masked", s_name, s_slot, names)
+                + $" [masked 0x{s_gate.Masked:X}; raw btn=0x{raw.Buttons:X} L=({raw.Left.X:0.00},{raw.Left.Y:0.00}) R=({raw.Right.X:0.00},{raw.Right.Y:0.00}) LT={raw.LeftTrigger:0.00} RT={raw.RightTrigger:0.00}]");
+            Counters.Add("pad.masked_noise");
+            for (uint m = s_gate.JustMasked; m != 0; m &= m - 1) Counters.Add("pad.masked." + Name(System.Numerics.BitOperations.TrailingZeroCount(m)));
+            if (!s_maskNoticeShown) Driver.ShowNotice(Strings.Format("notice.pad_masked", names));   // on screen once a pad; the log has every one
+            s_maskNoticeShown = true;
+            WarnSteamDesktop();
+        }
+        if (s_gate.JustUnmasked != 0)
+        {
+            // a masked button quiet again for PadGate.QuietToUnmask (2026-12-13: the mask only ever grew, 0x9 -> 0x83F, until little was left)
+            Log.Line(Strings.Format("log.pad_unmasked", s_name, Names(s_gate.JustUnmasked), PadGate.QuietToUnmask) + $" [masked 0x{s_gate.Masked:X}]");
+            for (uint m = s_gate.JustUnmasked; m != 0; m &= m - 1) Counters.Add("pad.unmasked." + Name(System.Numerics.BitOperations.TrailingZeroCount(m)));
+        }
+        if (s_gate.Noisy)
+        {
+            Log.Line($"WASD Control: controller noise, last masked set: {Names(s_gate.Masked)} [raw btn=0x{raw.Buttons:X}]");
+            Drop("log.pad_noise", "pad.dropped_noise");
+            Driver.ShowNotice(Strings.Format("notice.pad_dropped", s_name));
+        }
         else if (!s_gate.Armed && s_gate.ActiveSeconds > ArmTimeoutSeconds)
         {
             if (!s_neverIdleLogged)
@@ -103,6 +125,9 @@ public static class Pad
                 s_neverIdleLogged = true;
                 Log.Line(Strings.Format("log.pad_never_idle", s_name, s_slot) + $" [btn=0x{raw.Buttons:X} L=({raw.Left.X:0.00},{raw.Left.Y:0.00}) R=({raw.Right.X:0.00},{raw.Right.Y:0.00})]");
                 Counters.Add("pad.wait_never_idle");
+                // on screen too (2026-12-13: "my controller is being completely ignored, why is that": the reason was in the log only)
+                Driver.ShowNotice(Strings.Format("notice.pad_never_idle", s_name, NotIdle(raw with { Buttons = raw.Buttons & ~s_gate.Masked })));
+                WarnSteamDesktop();
             }
             if (HasOtherCandidate(glfw, s_slot))
             {
@@ -118,6 +143,56 @@ public static class Pad
             Counters.Add("pad.armed");
         }
         return used;
+    }
+
+    static bool s_steamWarned;
+    /// <summary>The masked-buttons line went on screen for this pad (the next ones go to the log only).</summary>
+    static bool s_maskNoticeShown;
+
+    /// <summary>What keeps a reading from idle, in words: the buttons down and the sticks off centre (with where they rest).</summary>
+    public static string NotIdle(PadState s)
+    {
+        var parts = new List<string>();
+        if (s.Buttons != 0) parts.Add(Names(s.Buttons) + " down");
+        if (s.Left != Vector2.Zero) parts.Add($"left stick at ({s.Left.X:0.00}, {s.Left.Y:0.00})");
+        if (s.Right != Vector2.Zero) parts.Add($"right stick at ({s.Right.X:0.00}, {s.Right.Y:0.00})");
+        return parts.Count == 0 ? "nothing" : string.Join(", ", parts);
+    }
+
+    /// <summary>
+    /// Play test 2026-12-13 (Meitou started straight from its exe, Steam running, a Switch Pro controller plugged in: "WASD seemingly lost its
+    /// cross hair entirely and I can't WASD?"): the pad never read idle, so the mod used none of it, yet a burst of presses was followed by
+    /// ~25 s in which neither W A S D nor the mouse reached the game. Steam's Switch support was on: for a game Steam did not start, Steam's
+    /// desktop layout turns the pad into keys and mouse clicks for whatever window is in front, and its handshake is what GLFW misreads as
+    /// buttons pressing by themselves. Said once a session, in the log and on screen, when such a pad shows the symptom.
+    /// </summary>
+    static void WarnSteamDesktop()
+    {
+        if (s_steamWarned) return;
+
+        bool steam;
+        try { steam = Process.GetProcessesByName("steam").Length > 0; }
+        catch { steam = false; }
+        if (!SteamDesktop(steam, Environment.GetEnvironmentVariable("SDL_GAMECONTROLLER_IGNORE_DEVICES"))) return;
+
+        s_steamWarned = true;
+        Log.Line(Strings.Format("log.pad_steam_desktop", s_name));
+        Counters.Add("pad.steam_desktop");
+        Driver.ShowNotice(Strings.Get("notice.pad_steam_desktop"));
+    }
+
+    /// <summary>Steam runs but did not start the game (Steam sets SDL_GAMECONTROLLER_IGNORE_DEVICES for the games it starts): its desktop
+    /// controller layout, not Steam Input for the game, has the pad.</summary>
+    public static bool SteamDesktop(bool steamRunning, string? ignoreList) => steamRunning && string.IsNullOrWhiteSpace(ignoreList);
+
+    static string Name(int bit) => Enum.IsDefined(typeof(PadButton), bit) ? ((PadButton)bit).ToString() : "button " + bit;
+
+    /// <summary>The buttons of a PadButton bit set by name, comma separated.</summary>
+    public static string Names(uint bits)
+    {
+        var list = new List<string>();
+        for (uint m = bits; m != 0; m &= m - 1) list.Add(Name(System.Numerics.BitOperations.TrailingZeroCount(m)));
+        return string.Join(", ", list);
     }
 
     static bool HasOtherCandidate(Glfw glfw, int current)
@@ -189,7 +264,7 @@ public static class Pad
                     continue;
                 }
 
-                (s_slot, s_name, s_gate, s_slotSince, s_neverIdleLogged) = (jid, name, new PadGate(), Stopwatch.GetTimestamp(), false);
+                (s_slot, s_name, s_gate, s_slotSince, s_neverIdleLogged, s_maskNoticeShown) = (jid, name, new PadGate(), Stopwatch.GetTimestamp(), false, false);
                 Counters.Add("pad.found");
                 Log.Line(Strings.Format("log.pad_found", name, jid));
                 return true;
@@ -247,16 +322,34 @@ public static class Pad
 }
 
 /// <summary>
-/// Whether a pad's readings can be trusted. A pad is used only after it has read idle (no buttons, sticks centred) for half a second, and it
-/// is dropped when its buttons go down more than MaxEdgesPerSecond times a second: the Switch Pro controller over USB without Nintendo's
-/// handshake streams a running timer GLFW reads as buttons (play test 2026-11-16: stop ~8/s, previous member ~7/s, view ~7/s, untouched).
+/// Whether a pad's readings can be trusted. A pad is used only after it has read idle (no buttons, sticks centred) for half a second. When its
+/// buttons go down more than MaxEdgesPerSecond times a second, the buttons doing it (ChatterEdges or more in that second) are masked off and the
+/// rest of the pad stays in use; only a pad with more than MaxMasked such buttons is dropped (Noisy). The Switch Pro controller over USB without
+/// Nintendo's handshake (no Steam Input) streams a running timer GLFW reads as buttons (play test 2026-11-16: stop ~8/s, previous member ~7/s,
+/// view ~7/s, untouched); 2026-12-13 the user, Meitou started without Steam: "the pad doesn't seem to be working at all" (the whole pad was
+/// dropped for those three buttons).
 /// </summary>
 public sealed class PadGate
 {
     public const double IdleToArm = 0.5;
     public const int MaxEdgesPerSecond = 12;
+    /// <summary>Edges in the last second that mark one button as chattering once the pad as a whole is over MaxEdgesPerSecond.</summary>
+    public const int ChatterEdges = 3;
+    /// <summary>Seconds a masked button must stay quiet (up, no press of its own) before it is used again.</summary>
+    public const double QuietToUnmask = 5;
+    /// <summary>More masked buttons than this: the pad is dropped (Noisy) as before.</summary>
+    public const int MaxMasked = 8;
 
-    readonly Queue<double> _edges = new();
+    readonly Queue<(double At, int Bit)> _edges = new();
+    /// <summary>The buttons masked off as chattering (bits of PadButton); each used again once quiet for QuietToUnmask seconds.</summary>
+    public uint Masked { get; private set; }
+    /// <summary>The buttons masked by the last Feed (for the log and the on-screen line).</summary>
+    public uint JustMasked { get; private set; }
+    /// <summary>The buttons let back in by the last Feed (quiet again).</summary>
+    public uint JustUnmasked { get; private set; }
+    /// <summary>When each button last went down in the raw reading, masked or not (seconds; -inf: never).</summary>
+    readonly double[] _rawDown = Enumerable.Repeat(double.NegativeInfinity, 32).ToArray();
+    uint _rawPrevious;
     uint _previous;
     double _lastFeed = -1;
     double _idleTime;
@@ -271,20 +364,46 @@ public sealed class PadGate
     /// <summary>One reading at <paramref name="now"/> seconds; returns it when the pad is trusted, else None.</summary>
     public PadState Feed(PadState s, double now)
     {
-        JustArmed = false;
+        (JustArmed, JustMasked, JustUnmasked) = (false, 0, 0);
         double dt = _lastFeed < 0 ? 0 : Math.Clamp(now - _lastFeed, 0, 0.1);
         _lastFeed = now;
-        uint edges = s.Buttons & ~_previous;
-        _previous = s.Buttons;
+        for (uint e = s.Buttons & ~_rawPrevious; e != 0; e &= e - 1) _rawDown[System.Numerics.BitOperations.TrailingZeroCount(e)] = now;
+        _rawPrevious = s.Buttons;
+        // a masked button up and quiet for QuietToUnmask is used again (2026-12-13: a mask that only grew left little of the pad)
+        for (uint m = Masked & ~s.Buttons; m != 0; m &= m - 1)
+        {
+            int b = System.Numerics.BitOperations.TrailingZeroCount(m);
+            if (now - _rawDown[b] >= QuietToUnmask) JustUnmasked |= 1u << b;
+        }
+        Masked &= ~JustUnmasked;
+        uint buttons = s.Buttons & ~Masked;
+        uint edges = buttons & ~_previous;
+        _previous = buttons;
         if (Noisy) return PadState.None;
 
-        for (uint e = edges; e != 0; e &= e - 1) _edges.Enqueue(now);
-        while (_edges.Count > 0 && now - _edges.Peek() > 1) _edges.Dequeue();
+        for (uint e = edges; e != 0; e &= e - 1) _edges.Enqueue((now, System.Numerics.BitOperations.TrailingZeroCount(e)));
+        while (_edges.Count > 0 && now - _edges.Peek().At > 1) _edges.Dequeue();
         if (_edges.Count > MaxEdgesPerSecond)
         {
-            (Noisy, Armed) = (true, false);
-            return PadState.None;
+            var perBit = new int[32];
+            foreach (var (_, bit) in _edges) perBit[bit]++;
+            uint chatter = 0;
+            for (int b = 0; b < 32; b++)
+                if (perBit[b] >= ChatterEdges) chatter |= 1u << b;
+            if (chatter == 0) chatter = 1u << Array.IndexOf(perBit, perBit.Max());   // spread thin: the busiest one goes first
+            Masked |= chatter;
+            JustMasked = chatter;
+            _edges.Clear();
+            buttons &= ~chatter;
+            _previous &= ~chatter;
+            if (System.Numerics.BitOperations.PopCount(Masked) > MaxMasked)
+            {
+                (Noisy, Armed) = (true, false);
+                return PadState.None;
+            }
+            if (Armed) _idleTime = 0;
         }
+        s = s with { Buttons = buttons };
 
         if (Armed) return s;
 

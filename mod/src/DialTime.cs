@@ -38,7 +38,7 @@ public static class DialTime
         try
         {
             bool open = AnyDialOpen && Driver.On && Driver.Player is not null;
-            if (open && s_mode == Mode.None) Begin(Access.Session(Driver.Player!).Simulation, Driver.Settings.DialTime);
+            if (open && s_mode == Mode.None && Access.View(Driver.Player!) is { } sv) Begin(sv.Simulation, Driver.Settings.DialTime);
             else if (!open && s_mode != Mode.None) End();
         }
         catch (Exception e)

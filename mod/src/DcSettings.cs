@@ -41,6 +41,11 @@ public sealed class DcSettings
 
     /// <summary>The jump (the jump key, JumpKey; the pad's A with nothing under the crosshair; JumpSystem): On, or Off (no key, A gives the safe action
     /// only, the clips never play). User 2026-11-20: "both Jump stuff AND the Ledge thing should be toggleable".</summary>
+    /// <summary>Landings by impact speed (0.12.3, Landings.cs): the hardest glider / flight landings (PZA's Motion's Knockdown tier) knock the
+    /// character down (a tumble, Meitou's own ragdoll), or play the hard landing clip and stay up.</summary>
+    [Setting(Strings.En.HardLandingsLabel, Hint = Strings.En.HardLandingsHint, Options = ["Knock down", "Stay up"])]
+    public string HardLandings { get; set; } = "Knock down";
+
     [Setting(Strings.En.JumpLabel, Hint = Strings.En.JumpHint, Options = ["On", "Off"])]
     public string Jump { get; set; } = "On";
 
@@ -75,6 +80,16 @@ public sealed class DcSettings
     /// swinging hands while running fast and looking ahead (Views.RunLiftShare); As is = the eye stays where it is.</summary>
     [Setting(Strings.En.RunViewLabel, Hint = Strings.En.RunViewHint, Options = ["Clear", "As is"])]
     public string FirstRunView { get; set; } = "Clear";
+
+    /// <summary>First-person head hiding (user / Workshop feedback 2026-12-16): On hides the steered character's head, hair and hats while in first person.</summary>
+    [Setting(Strings.En.FirstPersonHideHeadLabel, Hint = Strings.En.FirstPersonHideHeadHint, Options = ["On", "Off"])]
+    public string FirstPersonHideHead { get; set; } = "On";
+
+    /// <summary>Strafe (2026-12-06; a player's request, MM-0211): a push to the side or back walks that way while the character
+    /// keeps facing the camera, with the game's combat side step and back shuffle (StrafeSystem); a full run is capped at jog meanwhile. Off (the
+    /// default), Shoulder view (over the shoulder and first person) or Always (the game's camera too). Fights keep the game's own footwork.</summary>
+    [Setting(Strings.En.StrafeLabel, Hint = Strings.En.StrafeHint, Options = [StrafeRules.Off, StrafeRules.Shoulder, StrafeRules.Always])]
+    public string Strafe { get; set; } = StrafeRules.Off;
 
     /// <summary>Roofs indoors (2026-11-29, a player on Discord: "I can't see the sky from inside a building"): Drawn = in the Shoulder and First
     /// person views every floor and the roof of a building you are in stay drawn (RoofsIndoors); Hidden = Meitou's own interior view.</summary>

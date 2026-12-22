@@ -30,11 +30,14 @@ public static class ConversationPad
 
     /// <summary>Whether a conversation is open in <paramref name="session"/>.</summary>
     public static bool Open(WorldSession session) => session.CurrentSnapshot.Conversation is not null;
+    public static bool Open(SessionView session) => session.CurrentSnapshot?.Conversation is not null;
 
     /// <summary>The pad's part while a conversation is open: D-pad up / down choose, A says. Returns whether a conversation was open.</summary>
-    public static bool Step(WorldSession session, Action<string> notice)
+    public static bool Step(WorldSession session, Action<string> notice) => Step(SessionView.Of(session)!, notice);
+
+    public static bool Step(SessionView session, Action<string> notice)
     {
-        if (session.CurrentSnapshot.Conversation is not { } talk)
+        if (session.CurrentSnapshot?.Conversation is not { } talk)
         {
             s_view = null;
             return false;
@@ -62,10 +65,12 @@ public static class ConversationPad
     }
 
     /// <summary>Says the reply chosen through Meitou's DialogueChoice (A; the test hook).</summary>
-    internal static void Say(WorldSession session, ConversationView talk)
+    internal static void Say(WorldSession session, ConversationView talk) => Say(SessionView.Of(session)!, talk);
+
+    internal static void Say(SessionView session, ConversationView talk)
     {
         if (talk.Choices.Count == 0) return;
-        session.World.Commands.Enqueue(new DialogueChoice(Move(Index, talk.Choices.Count, 0)) { Tick = session.World.Tick });
+        session.Enqueue(new DialogueChoice(Move(Index, talk.Choices.Count, 0)) { Tick = session.Tick });
         Counters.Add("talk.say");
     }
 

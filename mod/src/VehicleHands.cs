@@ -1,6 +1,6 @@
 // PZA's WASD Control (Meitou). Author: PZA. Licence: GPLv3 or later.
 // Hands on an air vehicle of deseven's VehicleFramework (user 2026-12-05: "can we not harmony patch to prove it then PR it later???": the
-// pad should fly a helicopter up, down and sideways in real space, as WASD's own flight flies the character; the weapons of PZA's Air Combat
+// pad should fly a helicopter up, down and sideways in real space, as WASD's own flight flies the character; the weapons of Stobe's Foundry
 // are wired to these vehicles in the end).
 // The framework's pilot (FlightPilot.Fly) works out three wishes each tick and its physics follows them: FlightState.Velocity (the flat speed
 // and direction wanted), .Rise (the climb or sink wanted) and .Yaw (the nose wanted). A postfix on Fly writes them from the steer WASD sent,

@@ -1,9 +1,9 @@
 {
   // PZA's WASD & Controller Support for Meitou (author PZA, GPLv3 or later). Schema: MeitouClient docs/modding.md "Discovery", docs/modding-dependencies.md "Manifest".
   "id": "pza.wasdcontrol",
-  "version": "0.12.2",
-  "apiVersion": 2,
+  "version": "0.13.8",
+  "apiVersion": 10,
   "assemblies": ["PZAWASDControl.dll"],
   "entry": "PZA.WASDControl.Meitou.WasdControlMod",
-  "gameVersion": ">=0.20.1"
+  "gameVersion": ">=0.33.0"
 }

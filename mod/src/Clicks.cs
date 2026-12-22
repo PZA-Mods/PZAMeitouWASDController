@@ -26,7 +26,46 @@ public static class Clicks
     /// <summary>The views' click rules apply: WASD Control on and a view on.</summary>
     public static bool InView => Driver.On && Views.Current != View.Normal;
 
-    #region Left click (PlayerInterface.MouseUp prefix / postfix, Select prefix)
+    #region Left click (PlayerInterface.MouseDown prefix, MouseUp prefix / postfix, Select prefix)
+
+    /// <summary>The kinds a kept click was logged for (once each a run).</summary>
+    static readonly HashSet<string> s_keptLogged = [];
+
+    /// <summary>
+    /// MouseDown prefix: false skips the game's left press while a gun is up (Stobe's Foundry's Scrap Carbine, or a manned flak / artillery gun)
+    /// and the press is on the world, so the shot is never lost to what is under the crosshair. 2026-12-13, the user: "if our mouse hovers over
+    /// something like a door, or we accidentally click a building frame, it won't take the shot". With the mouse look off the shot came only from
+    /// the Select hook on the release, and the game's release selects a building or a mod object (or a press starts a build placement,
+    /// Build.BuildClick) before it ever selects: those clicks fired nothing. Now the press itself is the shot (the mouse look on: the input step
+    /// already took it from the button) and the game sees no press at all, so no drag, no building select, no placement. The interface (HUD,
+    /// windows), an open context menu and the pad's A / B (fed through Access.Click) keep theirs; a lowered gun gives the world its clicks back.
+    /// </summary>
+    public static bool AllowLeftDown(object player, int button, Vector2 p)
+    {
+        // CATS aim to call (CatsApi v3): the middle mouse button aims in the views (taken from the game); a left click while aiming with no
+        // gun up commits a swing at the lit part instead of the game's click
+        if (button == 2 && InView && CatsLink.HasAim && !Access.Feeding) return false;
+        if (button == 0 && InView && CatsLink.Aiming && !CarbineLink.Active && !AirCombatLink.GunHand && !Access.Feeding)
+        {
+            CatsLink.Commit();
+            return false;
+        }
+        if (button != 0 || !InView || Access.Feeding) return true;
+        bool gun = AirCombatLink.GunHand, carbine = CarbineLink.Active;
+        if (!gun && !carbine) return true;
+        if (Access.ContextMenuOpen(player) || Access.OverHud(player, p)) return true;
+
+        string kind = Access.PickKind(player, p);
+        // 0.12.3-strafe.7: always record the click as a shot (even with Look.On, a quick press/release between 30 Hz ticks or on 0.28.0 can miss
+        // Driver's InputBindings.Resolve IsDown(MouseButton.Left) check, leaving click.kept_for_shot swallowing shots without firing).
+        if (gun) AirCombatLink.Clicked();
+        else CarbineLink.Clicked();
+        Counters.Add("click.kept_for_shot");
+        Counters.Add("click.kept_for_shot." + kind);
+        if (s_keptLogged.Add(kind))
+            Log.Line(string.Format(Strings.Get("log.click_kept_for_shot"), kind, gun ? "gun" : "carbine"));
+        return false;
+    }
 
     public static void LeftUpStarts(object player, int button, Vector2 p)
     {
@@ -40,13 +79,22 @@ public static class Clicks
     {
         if (!s_leftUp) return true;
 
-        if (Views.Current == View.Gun)
+        if (AirCombatLink.GunHand)
         {
             // on a flak gun the left button fires (AirCombatLink): it never selects or inspects. The click itself fires (2026-12-06, the user in
             // game: "left-clicking fires nothing"; log click.left_gun_fire=10, no gun.fire): with the mouse look off the input step never saw
             // the button held, so swallowing the click alone fired nothing
             Counters.Add("click.left_gun_fire");
             AirCombatLink.Clicked();
+            return false;
+        }
+
+        if (CarbineLink.Active)
+        {
+            // Stobe's Foundry's Scrap Carbine up: the left button fires it (CarbineLink), never selects or inspects. With the mouse look on the
+            // input step already took the press; with it off, the click is the press
+            if (!Look.On) CarbineLink.Clicked();
+            Counters.Add("click.left_carbine");
             return false;
         }
 
@@ -58,8 +106,8 @@ public static class Clicks
 
         if (ids.Count != 1) return true;
 
-        var snapshot = Access.Session(player).CurrentSnapshot;
-        if (snapshot.Characters.FirstOrDefault(c => c.Id == ids[0]) is not { IsPlayer: true } own) return true;
+        var snapshot = Access.View(player)?.CurrentSnapshot;
+        if (snapshot is null || snapshot.Characters.FirstOrDefault(c => c.Id == ids[0]) is not { IsPlayer: true } own) return true;
 
         Access.Inspect(player, own.Id);
         Counters.Add("click.left_inspect_own");
@@ -73,9 +121,16 @@ public static class Clicks
     /// <summary>PickedRightDown prefix: true runs the game's click (at <paramref name="p"/>, possibly moved by the aim help).</summary>
     public static bool RightDown(object player, ref Vector2 p)
     {
+        if (CarbineLink.RightFromNormal()) return false;   // the normal camera with the carbine out: the right button aims (CarbineLink)
         if (!InView) return true;
+        if (CarbineLink.Active)
+        {
+            Counters.Add("click.right_carbine_sights");   // the right button aims the Scrap Carbine down its sights (CarbineLink)
+            return false;
+        }
 
         string kind = Access.PickKind(player, p);
+        if (HeldExit.RightClick(player, kind, p)) return false;   // in a bed, a cage or playing dead: the way out (0.13.8)
         if (kind is "None" or "Site")
         {
             if (AimHelp(player, p) is not { } near)

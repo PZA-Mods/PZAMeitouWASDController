@@ -11,7 +11,7 @@ public enum View
     Normal,
     Shoulder,
     First,
-    /// <summary>Behind a PZA's Air Combat flak gun the steered character mans (AirCombatLink, 2026-12-04).</summary>
+    /// <summary>Behind a Stobe's Foundry flak gun the steered character mans (AirCombatLink, 2026-12-04).</summary>
     Gun,
 }
 
@@ -127,6 +127,14 @@ public static class Views
         if (i.N) return current == View.First ? View.Normal : View.First;
         return current;
     }
+
+    /// <summary>Single-button view cycle for the controller (Y / Switch Pro X): Normal -> Shoulder -> First -> Normal.</summary>
+    public static View Cycle(View current) => current switch
+    {
+        View.Normal => View.Shoulder,
+        View.Shoulder => View.First,
+        _ => View.Normal,
+    };
 
     /// <summary>A new world: back to the normal camera without a notice (Driver.NewWorld).</summary>
     public static void Reset()

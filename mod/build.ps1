@@ -21,6 +21,7 @@ param(
     [double]$FuzzSeconds = 0,
     [string]$FuzzOnly = "",
     [string]$MeitouDir = "",
+    [string]$NetMeitouDir = "",
     [string]$RunOn = "",
     [string]$JumpData = "",
     [switch]$NoJump
@@ -41,7 +42,24 @@ $stage = Join-Path $here "out\PZAWASDControl"
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item (Join-Path $bin.FullName "PZAWASDControl.dll") $stage -Force
 Copy-Item (Join-Path $here "meitou.json") $stage -Force
+
+# Optional multiplayer net shim (Meitou 0.27.1-nightly.20261213.4+ / 0.28.0+, code-mod API 9): placed at the staged mod root (for parity)
+# and NOT listed in meitou.json's assemblies; loaded on demand by NetLink only when ModContext.RegisterCommand exists.
+if ($NetMeitouDir -eq "" -and (Test-Path $localProps)) { $NetMeitouDir = ([xml](Get-Content $localProps -Raw)).Project.PropertyGroup.NetMeitouDir }
+$netProj = Join-Path $here "net\PZAWASDControl.Net.csproj"
+if ($NetMeitouDir -and (Test-Path $netProj)) {
+    $NetMeitouDir = [System.IO.Path]::GetFullPath($NetMeitouDir)
+    if (-not (Test-Path (Join-Path $NetMeitouDir "MeitouClient.dll"))) { throw "MeitouClient.dll not found in NetMeitouDir=$NetMeitouDir" }
+    $mainDll = Join-Path $stage "PZAWASDControl.dll"
+    & dotnet build $netProj -c Release -nologo "-p:NetMeitouDir=$NetMeitouDir" "-p:MainDll=$mainDll"
+    if ($LASTEXITCODE -ne 0) { throw "net shim build failed ($LASTEXITCODE)" }
+    $netBin = Get-ChildItem (Join-Path $here "net\bin\Release") -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    Copy-Item (Join-Path $netBin.FullName "PZAWASDControl.Net.dll") $stage -Force
+}
 # the languages (0.10.2: the ledge texts so far), read by PZA's Meitou UI's loader from lang\meitou.<code>.txt
+# 0.13.0: the native dials' pictures (tools\dial_art\make_native_dial_art.py)
+New-Item -ItemType Directory -Force (Join-Path $stage "ui") | Out-Null
+Copy-Item (Join-Path $here "ui\pza_dial_*.png") (Join-Path $stage "ui") -Force
 New-Item -ItemType Directory -Force (Join-Path $stage "lang") | Out-Null
 Copy-Item (Join-Path $here "lang\meitou.*.txt") (Join-Path $stage "lang") -Force
 
@@ -81,7 +99,11 @@ if ($jump -and -not $NoJump) {
     $missing = @($jumpRecords | Where-Object { -not $text.Contains($_) })
     if ($missing.Count -gt 0) { throw "jumpdata: $jumpMod lacks $($missing -join ', ') (rebuild it with ``kmod jump``, or pass -JumpData <folder>)" }
     Copy-Item $jumpMod $stage -Force
-    foreach ($s in "pza_jumps_male.skeleton", "pza_jumps_female.skeleton") {
+    $skels = @("pza_jumps_male.skeleton", "pza_jumps_female.skeleton")
+    # 2026-12-11: a .mod that names the flight clips (kmod jump's animation file 10) needs their two files beside it, or the game would
+    # look for animation files that are not there
+    if ($text.Contains("pza_fly_hover")) { $skels += "pza_fly_male.skeleton", "pza_fly_female.skeleton" }
+    foreach ($s in $skels) {
         if (Test-Path (Join-Path $jump $s)) { Copy-Item (Join-Path $jump $s) $stage -Force } else { throw "jumpdata: $s missing in $jump" }
     }
     Write-Host "jumpdata: $jump ($((Get-Item $jumpMod).Length) bytes, $($jumpRecords.Count) records)"
@@ -119,6 +141,8 @@ if ($Check -or $Fuzz) {
     if ($LASTEXITCODE -ne 0) { throw "check tool build failed ($LASTEXITCODE)" }
     Copy-Item (Join-Path $here "out\checkbin\check.dll") $rt -Force
     Copy-Item $stagedDll $rt -Force
+    $stagedNet = Join-Path $stage "PZAWASDControl.Net.dll"
+    if (Test-Path $stagedNet) { Copy-Item $stagedNet $rt -Force }
     $cfg = '{ "runtimeOptions": { "tfm": "net11.0", "includedFrameworks": [ { "name": "Microsoft.NETCore.App", "version": "11.0.0" } ] } }'
     Set-Content -Path (Join-Path $rt "check.runtimeconfig.json") -Value $cfg -Encoding ascii
     Push-Location $rt

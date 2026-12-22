@@ -45,15 +45,30 @@ public static class Crosshair
     {
         try
         {
-            if (!Look.On || name != "arrow" || s_overlay?.GetValue(__instance) is not { } overlay) return true;
+            // F7 HUD hidden: hide the pinned crosshair/pointer too so third-person screenshots stay clean (Baroque 2026-12-20).
+            if (Look.On && Access.InterfaceHidden == true) return false;
+            // a raised gun keeps the crosshair over everything (2026-12-15, the user: "the crosshair keeps changing to like, a gear icon ... I'd
+            // rather see my cross hair"); otherwise only the plain arrow becomes the crosshair and the action pointers show as before
+            bool gunUp = CarbineLink.Active || AirCombatLink.GunHand;
+            if (!Look.On || name != "arrow" && !gunUp || s_overlay?.GetValue(__instance) is not { } overlay) return true;
+            if (name != "arrow") Counters.Add("look.crosshair_over_action");
 
             float s = Math.Max(1, height / 1080f);
             var rects = Arms(mouse, s);
             s_flush!.Invoke(overlay, [width, height, null, pass]);
             // on a flak gun (AirCombatLink): the hit chance's colour, and a bar under the crosshair that shrinks as the gun reloads
-            bool gun = AirCombatLink.GunActive;
+            bool gun = AirCombatLink.GunHand;
             var ink = gun ? GunRules.Tint(Ink, AirCombatLink.HitChance) : Ink;
             if (gun && ReloadBar(mouse, s, AirCombatLink.Reload) is { } bar) rects = [.. rects, bar];
+            if (!gun && CarbineLink.Active)
+            {
+                // Stobe's Foundry's Scrap Carbine: the arms draw in down the sights, the magazine's pips under them, the reload bar while one goes in
+                rects = Arms(mouse, s * (1f - 0.4f * CarbineLink.AdsShare));
+                rects = [.. rects, .. Pips(mouse, s, CarbineLink.Rounds, CarbineLink.Magazine)];
+                if (ReloadBar(mouse, s, CarbineLink.Reload) is { } mag) rects = [.. rects, mag];
+                if (CarbineLink.NoAmmo && CarbineLink.Rounds == 0) ink = new Vector4(0.9f, 0.3f, 0.25f, 0.9f);
+                Counters.Add("look.crosshair_carbine");
+            }
             foreach (var r in rects) Rect(overlay, Grow(r, s), Edge);
             foreach (var r in rects) Rect(overlay, r, ink);
             if (gun) Counters.Add("look.crosshair_gun");
@@ -88,6 +103,16 @@ public static class Crosshair
         if (!float.IsFinite(reload) || reload <= 0.01f) return null;
         float w = 10 * s * Math.Min(reload, 1), y = MathF.Round(c.Y) + 14 * s, x = MathF.Round(c.X);
         return new(x - w, y, x + w, y + 2 * s);
+    }
+
+    /// <summary>The carbine's rounds as pips under the crosshair (one 2 x 4 px pip a round loaded, 1 px apart at 1080p), 20 px below its centre.</summary>
+    public static Vector4[] Pips(Vector2 c, float s, int rounds, int magazine)
+    {
+        int n = Math.Clamp(rounds, 0, Math.Clamp(magazine, 0, 30));
+        float w = 2 * s, gap = s, y = MathF.Round(c.Y) + 20 * s, x0 = MathF.Round(c.X) - (magazine * (w + gap) - gap) / 2;
+        var pips = new Vector4[n];
+        for (int i = 0; i < n; i++) pips[i] = new(x0 + i * (w + gap), y, x0 + i * (w + gap) + w, y + 4 * s);
+        return pips;
     }
 
     static Vector4 Grow(Vector4 r, float by) => new(r.X - by, r.Y - by, r.Z + by, r.W + by);

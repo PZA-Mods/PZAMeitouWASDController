@@ -9,6 +9,8 @@
 //   command queue or reading WASD's internals. Contract and examples: docs/api.md.
 // Version 3 (2026-11-29, for LEAF / VFX): Flyer, Flying, FlightModeName, FlightSpeed, FlightVelocity, FlightAttitude, and
 //   Flight(id, out mode, out speedMps, out pitchRad) for LEAF on Meitou's flight wings (per character, allocation-free).
+// Version 4 (2026-12-12, PZA's procedural animation framework step 1): Landings, LastLanding: the "Landed" event (a glider or flight
+//   touch-down, its velocity and PZA's Motion's tier), for any mod to poll by sequence number.
 //
 // Camera ownership agreed with the Kit (2026-11-21): a Kit shot owns the camera while its CameraApi.Holding (Busy on older Kits); outside
 // shots the latest player choice wins: picking a Kit camera calls SetNormalView, and the Kit stands its cameras down while ViewActive.
@@ -20,7 +22,7 @@ namespace PZA.WASDControl.Meitou;
 public static class WasdApi
 {
     /// <summary>The contract version (3: adds Flyer, Flying, FlightModeName, FlightSpeed, FlightVelocity, FlightAttitude and Flight(id, ...) for LEAF/VFX interop).</summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>WASD Control is on (W A S D / the pad steer the first selected character).</summary>
     public static bool On => Driver.On;
@@ -146,6 +148,41 @@ public static class WasdApi
         }
         (mode, speedMps, pitchRad) = ("None", 0f, 0f);
         return false;
+    }
+
+    // ------------------------------------------------------------------------------------------------ version 4 (the "Landed" event)
+
+    /// <summary>v4: how many landings WASD has reported since the game started (a glider or flight touch-down); poll it and read
+    /// <see cref="LastLanding"/> when it grows.</summary>
+    public static long Landings => Interlocked.Read(ref s_landings);
+
+    /// <summary>
+    /// v4: the latest landing: who, the touch-down velocity (world units/s, Y up: a fall has Y below 0; the drop skipped to the ground included)
+    /// and PZA's Motion's tier ("None", "Absorb", "Stumble", "Brace", "Knockdown"). False with defaults before the first landing.
+    /// </summary>
+    public static bool LastLanding(out CharacterId id, out Vector3 velocity, out string tier)
+    {
+        lock (s_landLock)
+        {
+            (id, velocity, tier) = (s_landId, s_landVel, s_landTier);
+            return Interlocked.Read(ref s_landings) > 0;
+        }
+    }
+
+    static readonly object s_landLock = new();
+    static long s_landings;
+    static CharacterId s_landId;
+    static Vector3 s_landVel;
+    static string s_landTier = "None";
+
+    /// <summary>Landings.Report: a landing happened.</summary>
+    internal static void PublishLanding(CharacterId id, Vector3 velocity, string tier)
+    {
+        lock (s_landLock)
+        {
+            (s_landId, s_landVel, s_landTier) = (id, velocity, tier);
+            Interlocked.Increment(ref s_landings);
+        }
     }
 
     /// <summary>World units in a metre (Kenshi: 10).</summary>

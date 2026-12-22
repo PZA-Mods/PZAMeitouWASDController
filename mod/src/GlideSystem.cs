@@ -22,7 +22,10 @@ public enum GlideAsk { Open, Steer, Release }
 
 /// <summary>Open a glide for <see cref="Id"/>, or steer it toward <see cref="Steer"/> (world X / Z, length 0..1). <see cref="Lip"/>: opened at a
 /// drop's lip (a hop outward along <see cref="Steer"/>), else in the air.</summary>
-public sealed record GlideCommand(CharacterId Id, GlideAsk Ask, Vector2 Steer, bool Lip = false, bool Dive = false) : SimCommand;
+public sealed record GlideCommand(CharacterId Id, GlideAsk Ask, Vector2 Steer, bool Lip = false, bool Dive = false) : SimCommand
+{
+    public bool Steered { get; init; }
+}
 
 public sealed class GlideSystem : ITickSystem, IStateHashed
 {
@@ -75,6 +78,9 @@ public sealed class GlideSystem : ITickSystem, IStateHashed
 
     /// <summary>Whether <paramref name="id"/> glides now in <paramref name="world"/> (the host stops steering it on the ground).</summary>
     public static bool Gliding(object world, CharacterId id) => Of(world) is { _active: true } s && s._id == id;
+
+    public static CharacterId[] ActiveIds(World world) => Of(world) is { _active: true } s ? [s._id] : [];
+    public static void ResetWorld(World world) { if (Of(world) is { _active: true } s) s._active = false; }
 
     /// <summary>The glider's place and speed now, for the host and the test hook; null when none glides.</summary>
     public static GlideState? Now(object world) => Of(world) is { _active: true } s ? s._s : null;
@@ -209,9 +215,10 @@ public sealed class GlideSystem : ITickSystem, IStateHashed
         int slot = -1;
         CharacterCold? cold = null;
         if (_active) why = _id == g.Id ? "already" : "other";
+        else if (Admin.IsWorldOff(world)) why = "world_off";
         else if (!table.TryResolveNext(g.Id, out slot) || (cold = table.Cold(slot)) is null) why = "gone";
         else if (!cold.IsPlayer) why = "not_player";
-        else if (!TumbleSystem.SteeredIs(g.Id)) why = "not_steered";
+        else if (!g.Steered && !TumbleSystem.SteeredIs(g.Id)) why = "not_steered";
         else if (!cold.CarriedBy.IsNone || cold.InSomething != default) why = "not_free";
         else if (cold.Medical is not { Dead: false, Incapacitated: false }) why = "down";
 
@@ -315,9 +322,11 @@ public sealed class GlideSystem : ITickSystem, IStateHashed
         if (world.Characters.TryResolveNext(_id, out int slot)) global::Meitou.Simulation.Ai.TaskStart.Stand(world.Characters, slot);
         Counters.Add("glide.centre_moved");
         float secs = _s.Age;
+        var vel = _s.Velocity;
+        float skipped = _s.At.Y - at.Y;   // a let-go near the ground puts the feet down from up to OpenAir in one step
         End(world, cold, "landed");
         (_landAt, _landId) = (spot, _id);
-        JumpSystem.Land(world, _id, world.Tick + 1);
+        Landings.Report(world, _id, vel, skipped, spot, "glide");   // the clip (soft / hard) or a knockdown tumble, by impact speed
         Log.Line(Strings.Format("log.glide_land", _id.Slot, secs, Vector3.Distance(at, spot) / 10f, -_s.Velocity.Y / 10f));
     }
 
@@ -364,7 +373,7 @@ public sealed class GlideSystem : ITickSystem, IStateHashed
                 return;
             case GlideRules.LetGo.Tumble:
                 End(world, cold, "released");
-                world.Commands.Enqueue(new TumbleCommand(id, vel) { Tick = world.Tick + 1 });
+                world.Commands.Enqueue(new TumbleCommand(id, vel) { Tick = world.Tick + 1, Steered = true });
                 Counters.Add("glide.release_tumble");
                 return;
             case GlideRules.LetGo.Drop:

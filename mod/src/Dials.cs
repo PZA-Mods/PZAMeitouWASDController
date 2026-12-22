@@ -66,6 +66,9 @@ public sealed class Dial(string id, PadButton[] buttons, string titleKey, Slice[
     int _page, _lit = -1;
 
     public bool IsOpen => _open;
+    /// <summary>The dial's title key and the pages' title keys (the native drawing, DialsUi).</summary>
+    public string TitleKey => titleKey;
+    public string[]? PageKeys => pageKeys;
     public int Page => _page;
     public int Lit => _lit;
 
@@ -92,7 +95,11 @@ public sealed class Dial(string id, PadButton[] buttons, string titleKey, Slice[
 
         if (Pages.Length > 1)
         {
-            int flip = (Pressed(PadButton.RightBumper, PadButton.DPadRight) ? 1 : 0) - (Pressed(PadButton.LeftBumper, PadButton.DPadLeft) ? 1 : 0);
+            // a dial on a bumper pages with the D-pad only: the other bumper would start the LB + RB chord (the Orders dial)
+            bool bumper = Buttons.Contains(PadButton.LeftBumper) || Buttons.Contains(PadButton.RightBumper);
+            int flip = bumper
+                ? (global::PZA.WASDControl.Meitou.Pad.WasPressed(PadButton.DPadRight) ? 1 : 0) - (global::PZA.WASDControl.Meitou.Pad.WasPressed(PadButton.DPadLeft) ? 1 : 0)
+                : (Pressed(PadButton.RightBumper, PadButton.DPadRight) ? 1 : 0) - (Pressed(PadButton.LeftBumper, PadButton.DPadLeft) ? 1 : 0);
             if (flip != 0)
             {
                 _page = ((_page + flip) % Pages.Length + Pages.Length) % Pages.Length;
@@ -285,7 +292,7 @@ public static class Verifier
     sealed record Pending(string Key, string Label, Func<object, bool> Check, bool World, long Tick, long At);
 
     /// <summary>The world's tick for a player (the fuzzer drives its own).</summary>
-    internal static Func<object, long> WorldTick = p => Access.Session(p).World.Tick;
+    internal static Func<object, long> WorldTick = p => Access.View(p)?.Tick ?? 0;
     static readonly List<Pending> s_pending = [];
 
     public static void Expect(object player, string key, string label, Func<object, bool> check, bool world) =>

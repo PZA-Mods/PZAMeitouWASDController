@@ -61,14 +61,15 @@ public static class CrosshairAttack
 
     static void Act(object player, bool hold)
     {
-        var session = Access.Session(player);
+        var session = Access.View(player);
+        if (session?.CurrentSnapshot is not { } snap) return;
         var p = Aim(player);
         if ((Access.CharacterAt(player, p) ?? Clicks.PersonNear(player, p)) is not { } target)
         {
             Counters.Add("attack.nobody");
             return;
         }
-        if (session.CurrentSnapshot.Characters.FirstOrDefault(c => c.Id == target) is not { } t || t.IsPlayer)
+        if (snap.Characters.FirstOrDefault(c => c.Id == target) is not { } t || t.IsPlayer)
         {
             Counters.Add("attack.own_or_gone");
             return;

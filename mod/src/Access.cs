@@ -28,10 +28,48 @@ public static class Access
     /// WorldSession: null there, as an unset field was before (callers run inside their patches' try blocks).
     public static WorldSession Session(object player) => s_session(player)!;
     static PZA.MeitouUi.PzaSessionGetter s_session = null!;
+    /// <summary>PlayerInterface.Session read as it is (field or property, typed object): a joined game's replica is non-null there and not a
+    /// WorldSession (0.12.2-test.7, the multiplayer audit 2026-12-13).</summary>
+    static FieldInfo? s_rawSessionField;
+    static PropertyInfo? s_rawSessionProperty;
+
+    public static object? RawSession(object? player)
+    {
+        if (player is null) return null;
+        try
+        {
+            if (s_rawSessionField is not null) return s_rawSessionField.GetValue(player);
+            if (s_rawSessionProperty is not null) return s_rawSessionProperty.GetValue(player);
+            return s_session is not null ? s_session(player) : null;
+        }
+        catch { return null; }
+    }
+
+    public static SessionView? View(object? player) => SessionView.Of(RawSession(player));
+
+    /// <summary>True in a joined multiplayer game (the host's too): the player interface's session is set but is no WorldSession. Never
+    /// throws; a failed read counts as not joined.</summary>
+    public static bool Joined(object? player)
+    {
+        try
+        {
+            if (player is null || s_session is null || s_session(player) is not null) return false;
+            object? raw = s_rawSessionField is not null ? s_rawSessionField.GetValue(player) : s_rawSessionProperty?.GetValue(player);
+            return raw is not null and not WorldSession;
+        }
+        catch
+        {
+            return false;
+        }
+    }
     /// <summary>PlayerInterface.Follow { get; set; } (CharacterId?): the character the strategy camera follows.</summary>
     static PropertyInfo s_follow = null!;
-    /// <summary>PlayerInterface.UiEditing { get; }: a text box has the keyboard.</summary>
-    static PropertyInfo s_uiEditing = null!;
+    /// <summary>PlayerInterface.FlyTo (Func&lt;CharacterId, bool&gt;?): optional Meitou camera flight to a distant character.</summary>
+    static PropertyInfo? s_flyTo;
+    /// <summary>GameLoop._tour and SquadTour.Active: optional check for an active character flight / squad tour.</summary>
+    static FieldInfo? s_loopTour;
+    static PropertyInfo? s_tourActive;
+    static volatile object? s_lastLoop;
     /// <summary>ActionState.Set(action, held, pressed, released) (internal).</summary>
     public static Action<ActionState, InputAction, bool, bool, bool> SetAction = null!;
 
@@ -54,11 +92,13 @@ public static class Access
 
         if (PZA.MeitouUi.PzaSession.Bind(PlayerInterface) is { } session) s_session = session;
         else missing.Add("PlayerInterface.Session (" + PZA.MeitouUi.PzaSession.Shape(PlayerInterface) + ")");
+        s_rawSessionField = AccessTools.Field(PlayerInterface, "Session") is { IsStatic: false } rf ? rf : null;
+        if (s_rawSessionField is null && AccessTools.Property(PlayerInterface, "Session") is { } rp && rp.GetMethod is { IsStatic: false }
+            && rp.GetIndexParameters().Length == 0) s_rawSessionProperty = rp;
 
         s_follow = AccessTools.Property(PlayerInterface, "Follow")!;
         if (s_follow is null || s_follow.PropertyType != typeof(CharacterId?) || !s_follow.CanWrite) missing.Add("property PlayerInterface.Follow");
-        s_uiEditing = AccessTools.Property(PlayerInterface, "UiEditing")!;
-        if (s_uiEditing is null || s_uiEditing.PropertyType != typeof(bool)) missing.Add("property PlayerInterface.UiEditing");
+        s_flyTo = AccessTools.Property(PlayerInterface, "FlyTo");
 
         s_mouse = AccessTools.Field(PlayerInterface, "Mouse")!;
         if (s_mouse is null || s_mouse.FieldType != typeof(Vector2)) missing.Add("field PlayerInterface.Mouse");
@@ -104,7 +144,7 @@ public static class Access
     public static MethodInfo MouseUp = null!, SelectMethod = null!, PickedRightDown = null!, MoveMethod = null!;
     static MethodInfo s_overHud = null!, s_inspect = null!, s_pickAt = null!, s_contextPress = null!;
     static FieldInfo s_steering = null!, s_contextPending = null!;
-    static PropertyInfo s_contextWindow = null!, s_contextOpen = null!;
+    static PropertyInfo s_contextWindow = null!;
 
     static void ResolveClicks(List<string> missing)
     {
@@ -112,7 +152,13 @@ public static class Access
         SelectMethod = s_select;
         PickedRightDown = Need(AccessTools.Method(PlayerInterface, "PickedRightDown", [typeof(Vector2), typeof(bool), typeof(bool)]),
             "PlayerInterface.PickedRightDown", missing);
-        MoveMethod = Need(AccessTools.Method(PlayerInterface, "Move", [typeof(Vector3), typeof(bool)]), "PlayerInterface.Move", missing);
+        // 0.29.0 added an attackMove bool to PlayerInterface.Move(Vector3, bool, bool); MovePrefix takes no args so any (Vector3, ...) overload works.
+        MoveMethod = Need(
+            AccessTools.Method(PlayerInterface, "Move", [typeof(Vector3), typeof(bool), typeof(bool)])
+            ?? AccessTools.Method(PlayerInterface, "Move", [typeof(Vector3), typeof(bool)])
+            ?? PlayerInterface.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                .FirstOrDefault(m => m.Name == "Move" && m.GetParameters() is { Length: >= 1 } ps && ps[0].ParameterType == typeof(Vector3)),
+            "PlayerInterface.Move", missing);
         s_overHud = Need(AccessTools.Method(PlayerInterface, "OverHud", [typeof(Vector2)]), "PlayerInterface.OverHud", missing);
         s_inspect = Need(AccessTools.Method(PlayerInterface, "Inspect", [typeof(CharacterId)]), "PlayerInterface.Inspect", missing);
         s_steering = AccessTools.Field(PlayerInterface, "Steering")!;
@@ -129,11 +175,13 @@ public static class Access
         s_contextPress = Need(AccessTools.Method(cm, "ContextPress", [typeof(Vector2), typeof(Action)]), "ContextMenuWindow.ContextPress", missing);
         s_contextPending = AccessTools.Field(cm, "_contextPending")!;
         if (s_contextPending is null) missing.Add("field ContextMenuWindow._contextPending");
-        s_contextOpen = AccessTools.Property(cm, "ContextMenuOpen")!;
-        if (s_contextOpen is null) missing.Add("property ContextMenuWindow.ContextMenuOpen");
     }
 
     static MethodInfo s_mouseDown = null!;
+    /// <summary>PlayerInterface.MouseDown (patched by Patches: a raised gun keeps the left press, Clicks.AllowLeftDown).</summary>
+    public static MethodInfo MouseDownMethod => s_mouseDown;
+    /// <summary>A press Click feeds the interface (the pad's A and B), not the player's mouse: the gun's hook leaves it to the game.</summary>
+    public static bool Feeding;
 
     /// <summary>Where the interface's pointer is (PlayerInterface.Mouse; in a view, the pinned crosshair).</summary>
     public static Vector2 Pointer(object player) => (Vector2)s_mouse.GetValue(player)!;
@@ -142,8 +190,13 @@ public static class Access
     public static void Click(object player, MouseButton button, bool down, bool alt = false)
     {
         var p = Pointer(player);
-        if (down) s_mouseDown.Invoke(player, [button, p, false, false, alt]);
-        else MouseUp.Invoke(player, [button, p, false]);
+        Feeding = true;
+        try
+        {
+            if (down) s_mouseDown.Invoke(player, [button, p, false, false, alt]);
+            else MouseUp.Invoke(player, [button, p, false]);
+        }
+        finally { Feeding = false; }
     }
 
     public static bool OverHud(object player, Vector2 p) => (bool)s_overHud.Invoke(player, [p])!;
@@ -160,8 +213,7 @@ public static class Access
         return result?.GetType().GetField("Item1")?.GetValue(result)?.ToString() ?? "None";
     }
 
-    public static bool ContextMenuOpen(object player) =>
-        s_contextWindow.GetValue(player) is { } cm && (bool)s_contextOpen.GetValue(cm)!;
+    public static bool ContextMenuOpen(object player) => s_frameContextMenu;
 
     /// <summary>The character's context menu, opened on the next frame with no quick order: ContextPress with no quick order, its hold timer
     /// set as already run out (UpdateContextMenu opens the menu once the hold has passed).</summary>
@@ -185,6 +237,22 @@ public static class Access
         s_openMenu.SetValue(cm, menu);
         return true;
     }
+
+    static MethodInfo? s_characterMenu;
+
+    /// <summary>Opens <paramref name="c"/>'s own right-click menu at <paramref name="p"/> without a pick (ContextMenuWindow.CharacterMenu: for a
+    /// caged one the cage's rows, Pick Lock among them, and its own, Escape). False when it has none or the member is missing.</summary>
+    public static bool OpenMenuOf(object player, CharacterSnapshot c, Vector2 p)
+    {
+        if (s_contextWindow.GetValue(player) is not { } cm) return false;
+        s_characterMenu ??= AccessTools.Method(cm.GetType(), "CharacterMenu", [typeof(CharacterSnapshot), typeof(Vector2)]);
+        if (s_characterMenu?.Invoke(cm, [c, p]) is not { } menu) return false;
+        s_openMenu.SetValue(cm, menu);
+        return true;
+    }
+
+    /// <summary>The offline check: ContextMenuWindow.CharacterMenu is on this Meitou.</summary>
+    public static bool HasCharacterMenu => AccessTools.Method(s_contextWindow.PropertyType, "CharacterMenu", [typeof(CharacterSnapshot), typeof(Vector2)]) is not null;
 
     static FieldInfo s_openMenu = null!;
     static MethodInfo s_contextAction = null!, s_contextClose = null!, s_mouseMove = null!;
@@ -239,7 +307,7 @@ public static class Access
     /// <summary>GameLoop.PlaceSceneCameras(): once a frame, where the pointer is centred.</summary>
     public static MethodInfo PlaceSceneCameras = null!;
     static FieldInfo s_loopWindow = null!, s_loopMice = null!, s_loopLastMouse = null!, s_loopAnchor = null!;
-    static PropertyInfo s_modalOpen = null!, s_uiCaptures = null!;
+    static PropertyInfo s_uiCaptures = null!;
 
     static void ResolveLook(Assembly game, List<string> missing)
     {
@@ -260,11 +328,12 @@ public static class Access
         s_loopAnchor = Field(loop, "_orbitAnchor", missing);
         s_loopWindowCursor = AccessTools.Field(loop, "_windowCursor");          // optional: without them the pin waits for a mouse move (as 0.9.1)
         s_loopCursorBefore = AccessTools.Field(loop, "_cursorBeforeOrbit");
+        s_loopTour = AccessTools.Field(loop, "_tour");
+        s_tourActive = s_loopTour is null ? null : AccessTools.Property(s_loopTour.FieldType, "Active");
         if (s_loopLastMouse is not null && s_loopLastMouse.FieldType != typeof(Vector2?)) missing.Add("GameLoop._lastMouse is not Vector2?");
         if (s_loopAnchor is not null && s_loopAnchor.FieldType != typeof(Vector2?)) missing.Add("GameLoop._orbitAnchor is not Vector2?");
-        s_modalOpen = AccessTools.Property(PlayerInterface, "ModalOpen")!;
         s_uiCaptures = AccessTools.Property(PlayerInterface, "UiCapturesPointer")!;
-        if (s_modalOpen is null || s_uiCaptures is null) missing.Add("PlayerInterface.ModalOpen / UiCapturesPointer");
+        if (s_uiCaptures is null) missing.Add("PlayerInterface.UiCapturesPointer");
     }
 
     static FieldInfo Field(Type t, string name, List<string> missing)
@@ -274,9 +343,58 @@ public static class Access
         return f!;
     }
 
-    public static bool ModalOpen(object player) => (bool)s_modalOpen.GetValue(player)!;
+    public static bool ModalOpen(object player) => s_frameModal;
 
     public static bool UiCapturesPointer(object player) => (bool)s_uiCaptures.GetValue(player)!;
+
+    /// <summary>Records the active GameLoop instance (called from PlaceSceneCameras prefix) so CameraFlightActive can check _tour.Active.</summary>
+    public static void NoteLoop(object loop) => s_lastLoop = loop;
+
+    /// <summary>True while Meitou's character flight or squad tour is holding the camera in mid-air.</summary>
+    public static bool CameraFlightActive()
+    {
+        try
+        {
+            return s_lastLoop is { } loop && s_loopTour?.GetValue(loop) is { } tour && s_tourActive?.GetValue(tour) is true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Asks Meitou to fly the camera to <paramref name="id"/> (CharacterFlights on and &gt; FlightDistance away). False when off, nearby, or unavailable.</summary>
+    public static bool TryFlyTo(object player, CharacterId id)
+    {
+        try
+        {
+            return s_flyTo?.GetValue(player) is Func<CharacterId, bool> fly && fly(id);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// The right mouse button held now, read from the window's mouse itself (Silk IMouse.IsButtonPressed on GameLoop._mice); null when it cannot
+    /// be read. 2026-12-15 (0.30.2, the user: "the inability to ADS while in 3rd/1st person using just mouse and keyboard"): the tick's input
+    /// showed the right button down for the press only (WASD takes the press from PickedRightDown), so aiming down the sights lasted one tick.
+    /// </summary>
+    public static bool? RawButtonDown(object loop, string button)
+    {
+        if (s_loopMice.GetValue(loop) is not System.Collections.IEnumerable mice) return null;
+        foreach (var mouse in mice)
+        {
+            if (mouse is null) continue;
+            s_isButtonPressed ??= mouse.GetType().GetMethods().FirstOrDefault(m => m.Name == "IsButtonPressed" && m.GetParameters().Length == 1 && m.GetParameters()[0].ParameterType.IsEnum)
+                ?? mouse.GetType().GetInterfaces().SelectMany(i => i.GetMethods()).FirstOrDefault(m => m.Name == "IsButtonPressed" && m.GetParameters().Length == 1);
+            if (s_isButtonPressed is null) return null;
+            if (!s_buttons.TryGetValue(button, out var b)) s_buttons[button] = b = Enum.Parse(s_isButtonPressed.GetParameters()[0].ParameterType, button);
+            return s_isButtonPressed.Invoke(mouse, [b]) is true;
+        }
+        return null;
+    }
+
+    static MethodInfo? s_isButtonPressed;
+    static readonly Dictionary<string, object> s_buttons = [];
+
+    /// <summary>Live held state of a mouse button from the cached <see cref="s_loop"/> (so Driver.OnResolve sees presses from this frame's DoEvents before PlaceSceneCameras runs).</summary>
+    public static bool? RawButtonDownNow(string button) => s_loop is null ? null : RawButtonDown(s_loop, button);
 
     /// <summary>The middle of the game window in window coordinates (the mouse's), or null without a window.</summary>
     public static Vector2? LoopWindowCentre(object loop)
@@ -327,6 +445,9 @@ public static class Access
     /// <summary>The OS pointer's position in window coordinates (the loop's first mouse), or null.</summary>
     public static Vector2? LoopPointer(object loop)
     {
+        // Prefer GameLoop._lastMouse: real mouse movement updates it, and CentrePointer updates it too — on Wayland / Steam Deck
+        // (Gamescope), setting IMouse.Position is ignored for unlocked cursors, so reading IMouse.Position snapped the pad pointer back every frame.
+        if (s_loopLastMouse.GetValue(loop) is Vector2 last) return last;
         if (s_loopMice.GetValue(loop) is not System.Collections.IEnumerable mice) return null;
         foreach (var mouse in mice) return mouse.GetType().GetProperty("Position")?.GetValue(mouse) as Vector2?;
         return null;
@@ -409,21 +530,11 @@ public static class Access
         return s_hostPlayer?.GetValue(host) is { } p && p.GetType() == PlayerInterface ? p : null;
     }
     static FieldInfo? s_agentChannel, s_interfaceHidden;
-    static PropertyInfo? s_freeCam, s_freePhoto;
-    static bool s_photoLooked;
 
-    /// <summary>Meitou's photo mode is active (CameraRig.Free.Photo != null, Meitou 0.22+; false on older builds).</summary>
-    public static bool PhotoModeActive(WorldSession session)
-    {
-        if (!s_photoLooked)
-        {
-            s_photoLooked = true;
-            s_freeCam = AccessTools.Property(session.Camera.GetType(), "Free");
-            s_freePhoto = s_freeCam is null ? null : AccessTools.Property(s_freeCam.PropertyType, "Photo");
-        }
-        if (s_freeCam is null || s_freePhoto is null) return false;
-        return s_freeCam.GetValue(session.Camera) is { } free && s_freePhoto.GetValue(free) is not null;
-    }
+    /// <summary>Meitou's photo mode is active (0.33.0+ public ModFrame.PhotoModeActive).</summary>
+    public static bool PhotoModeActive(WorldSession session) => s_framePhotoMode;
+
+    public static bool PhotoModeActive(global::Meitou.Game.Host.Cameras.CameraRig camera) => s_framePhotoMode;
 
     /// <summary>Meitou's "interface hidden" (GameHost.AgentChannel.InterfaceHidden, what F7 flips, GameLoop.InterfaceKey); null when it cannot be read.</summary>
     public static bool? InterfaceHidden => HiddenField() is { } f && s_lastHost is { } h && s_agentChannel!.GetValue(h) is { } ch ? (bool?)f.GetValue(ch) : null;
@@ -471,7 +582,12 @@ public static class Access
     }
 
     static PropertyInfo? s_features;
+    static FieldInfo? s_rigGround;
     static bool s_featuresLooked;
+
+    /// <summary>The rig's bare terrain height (x, z), or null when this Meitou has no such field.</summary>
+    public static Func<float, float, float>? Terrain(global::Meitou.Game.Host.Cameras.CameraRig rig) =>
+        AccessTools.Field(rig.GetType(), "_ground")?.GetValue(rig) as Func<float, float, float>;
 
     /// <summary>
     /// The ground the over-the-shoulder eye keeps above at (x, z): the terrain and building floors (CameraRig.GroundAt), raised by a map feature
@@ -486,6 +602,14 @@ public static class Access
         {
             s_featuresLooked = true;
             s_features = rig.GetType().GetProperty("Features", BindingFlags.Public | BindingFlags.Instance);
+            s_rigGround = rig.GetType().GetField("_ground", BindingFlags.NonPublic | BindingFlags.Instance);
+        }
+        // 0.13.5 (Baroque 2026-12-20: walking under a walkable catwalk/grating/gate walkway jumped the camera onto the upper deck):
+        // CameraRig.GroundAt returns MathF.Max(_ground, Floors) where Floors is the highest walkable building floor at (x, z) with no upper cap.
+        // If that floor is more than FeatureLift above refY, it is an overhead deck, not the floor under the character — fall back to terrain.
+        if (ground > refY + Views.FeatureLift && s_rigGround?.GetValue(rig) is Func<float, float, float> terrain)
+        {
+            try { ground = terrain(x, z); } catch { }
         }
         float? feature = null;
         try
@@ -514,8 +638,27 @@ public static class Access
     /// <summary>Makes the camera follow a character (null lets go).</summary>
     public static void SetFollow(object player, CharacterId? id) => s_follow.SetValue(player, id);
 
-    /// <summary>A text box has the keyboard.</summary>
-    public static bool UiEditing(object player) => (bool)s_uiEditing.GetValue(player)!;
+    /// <summary>A text box has the keyboard (0.33.0+ public ModFrame.TextInputFocused, also covering DevConsole and PhotoMode typing).</summary>
+    public static bool UiEditing(object player) => s_frameTyping;
+
+    // ---------------------------------------------------------------- 0.33.0+ ModFrame public UI/input state (PR #2698)
+    static bool s_frameTyping, s_frameModal, s_frameContextMenu, s_framePhotoMode, s_frameBuildMode;
+
+    /// <summary>Registers a typed ModContext.AddFrame observer reading Meitou 0.33.0+ public ModFrame UI/input state each frame (zero reflection).</summary>
+    public static string BindFrameState(global::Meitou.Modding.ModContext context)
+    {
+        context.AddFrame(OnFrame);
+        return "frame state: bound public 0.33.0+ ModFrame UI/input state (TextInputFocused, ModalOpen, ContextMenuOpen, PhotoModeActive, BuildModeActive)";
+    }
+
+    static void OnFrame(global::Meitou.Modding.ModFrame frame)
+    {
+        s_frameTyping = frame.TextInputFocused;
+        s_frameModal = frame.ModalOpen;
+        s_frameContextMenu = frame.ContextMenuOpen;
+        s_framePhotoMode = frame.PhotoModeActive;
+        s_frameBuildMode = frame.BuildModeActive;
+    }
 
     /// <summary>PlayerInterface.Mouse (internal field): the pointer in window pixels.</summary>
     static FieldInfo s_mouse = null!;
@@ -621,7 +764,7 @@ public static class Access
 
     #region Meitou's build mode (0.10.1, BuildPad)
 
-    static PropertyInfo? s_build, s_buildOn;
+    static PropertyInfo? s_build;
     static MethodInfo? s_buildKey, s_buildKeyUp, s_buildAction, s_buildDiscard, s_buildCurrent;
     static bool s_buildLooked;
 
@@ -635,14 +778,13 @@ public static class Access
             var t = s_build?.PropertyType;
             if (t is not null)
             {
-                s_buildOn = AccessTools.Property(t, "BuildModeOn");
                 s_buildKey = AccessTools.Method(t, "BuildKey", [typeof(Key), typeof(bool)]);
                 s_buildKeyUp = AccessTools.Method(t, "BuildKeyUp", [typeof(Key)]);
                 s_buildAction = AccessTools.Method(t, "BuildAction", [typeof(global::Meitou.Game.Ui.MyGuiEvent)]);
                 s_buildDiscard = AccessTools.Method(t, "BuildDiscard", Type.EmptyTypes);
                 s_buildCurrent = AccessTools.Method(t, "CurrentBuilding", Type.EmptyTypes);
             }
-            bool all = s_buildOn is not null && s_buildKey is not null && s_buildKeyUp is not null && s_buildAction is not null
+            bool all = s_buildKey is not null && s_buildKeyUp is not null && s_buildAction is not null
                 && s_buildDiscard is not null && s_buildCurrent is not null;
             if (!all)
             {
@@ -654,8 +796,8 @@ public static class Access
         return s_build?.GetValue(player);
     }
 
-    /// <summary>Meitou's build mode is on (BuildMode.BuildModeOn).</summary>
-    public static bool BuildModeOn(object player) => Build(player) is { } b && s_buildOn!.GetValue(b) is true;
+    /// <summary>Meitou's build mode is on (0.33.0+ public ModFrame.BuildModeActive).</summary>
+    public static bool BuildModeOn(object player) => s_frameBuildMode;
 
     /// <summary>A build key goes down (BuildMode.BuildKey, as the keyboard's: , . - = [ ] held, Backspace undo).</summary>
     public static void BuildKey(object player, Key key)

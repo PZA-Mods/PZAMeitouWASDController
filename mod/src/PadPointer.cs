@@ -43,7 +43,7 @@ public static class PadPointer
         if (at is not { } from) return;
         var to = Vector2.Clamp(from + Step(s_stick, dt, size.Y), Vector2.Zero, size - Vector2.One);
         Access.CentrePointer(gameLoop, to);   // the OS cursor and the loop's last position
-        Access.Session(player).Input.SetMousePosition(to.X, to.Y);
+        Access.View(player)?.Input?.SetMousePosition(to.X, to.Y);
         var (w, _) = Access.UiSize(player);
         Access.MovePointer(player, to * (w / size.X));   // the interface's pointer, in its pixels
         Access.SettingsPanelMove(to);   // Meitou's settings panel, when it is shown (0.10.1)

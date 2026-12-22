@@ -102,6 +102,11 @@ public static class SquadWheel
     static string[] s_names = [];
 
     public static bool IsOpen => s_open;
+    /// <summary>The open dial for the native drawing (DialsUi): page, lit entry, names, squad pace.</summary>
+    internal static int PageNow => s_page;
+    internal static int LitNow => s_lit;
+    internal static IReadOnlyList<string> Names => s_names;
+    internal static bool PaceOn => s_paceOn;
 
     /// <summary>Forgets an RB press that has not opened the wheel (the LB + RB chord took it): no tap follows.</summary>
     public static void Abort()
@@ -283,13 +288,20 @@ public static class SquadWheel
             : "patched GameLoop.DrawInterface postfix (squad wheel; faces through UiPainter.Textures)";
     }
 
-    static void DrawInterfacePostfix(object __instance, object[] __args)
+    static FieldInfo? s_sizeX, s_sizeY;
+
+    static void DrawInterfacePostfix(object __instance, object __0)
     {
         try
         {
-            if (s_loopOverlay!.GetValue(__instance) is not DebugOverlay overlay || __args.Length == 0 || __args[0] is not { } size) return;
-            var t = size.GetType();
-            if (t.GetField("X")?.GetValue(size) is not int w || t.GetField("Y")?.GetValue(size) is not int hgt || w <= 0 || hgt <= 0) return;
+            if (s_loopOverlay!.GetValue(__instance) is not DebugOverlay overlay || __0 is not { } size) return;
+            if (s_sizeX is null)
+            {
+                var t = size.GetType();
+                s_sizeX = t.GetField("X");
+                s_sizeY = t.GetField("Y");
+            }
+            if (s_sizeX?.GetValue(size) is not int w || s_sizeY?.GetValue(size) is not int hgt || w <= 0 || hgt <= 0) return;
             OnScreenKeyboard.CheckFed();
             if (OnScreenKeyboard.Open)
             {
@@ -306,8 +318,9 @@ public static class SquadWheel
                 }
                 return;
             }
+            if (DialsUi.Native) return;   // 0.13.0: the dials draw on Meitou's native interface (DialsUi)
             if (s_open) Draw(overlay, w, hgt);
-            else if (Driver.Player is { } player) (ScreenWheel.IsOpen ? ScreenWheel.Dial : OrdersDial.Dial).Draw(overlay, w, hgt, player);
+            else if (Driver.Player is { } player) (ScreenWheel.IsOpen ? ScreenWheel.ActiveDial : OrdersDial.Dial).Draw(overlay, w, hgt, player);
             Counters.Add("wheel.drawn");
         }
         catch (Exception e)

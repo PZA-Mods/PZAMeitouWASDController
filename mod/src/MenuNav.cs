@@ -15,6 +15,7 @@
 using System.Numerics;
 using System.Reflection;
 using HarmonyLib;
+using Meitou.Game.Host.Input;
 
 namespace PZA.WASDControl.Meitou;
 
@@ -55,8 +56,8 @@ public sealed class StickRepeat
 
 public static class MenuNav
 {
-    /// <summary>The menus the pad walks: the front end, the Esc menu and its save / load / file screens, message boxes.</summary>
-    public static readonly HashSet<string> Screens = ["title", "new-game", "import", "menu", "save", "load", "file", "message"];
+    /// <summary>The menus the pad walks: the front end, the Esc menu and its save / load / file screens, message boxes, multiplayer dialogs.</summary>
+    public static readonly HashSet<string> Screens = ["title", "new-game", "import", "menu", "save", "load", "file", "message", "multiplayer", "host", "players"];
 
     /// <summary>The top screen is one of <see cref="Screens"/>.</summary>
     public static bool Applies(IReadOnlyList<string> open) => open.Count > 0 && Screens.Contains(open[^1]);
@@ -261,24 +262,165 @@ public static class MenuAccess
         return host;
     }
 
-    public static bool FocusNext(object player, bool backwards) =>
-        Bound(player) is { } h && Invoke(h, s_focusNext, [backwards]) is true;
+    static FieldInfo? s_editField;
+    static PropertyInfo? s_editText, s_editCaret;
 
-    public static bool ActivateFocused(object player) => Bound(player) is { } h && Invoke(h, s_activate, []) is true;
+    // Native Meitou UI (0.30+, PlayerInterface.NativeMeitouHud -> HudComposer + KitInput):
+    // When NativeMeitouHud is on, FaithfulScreens skips menu/new-game/load/import/save/file/message/multiplayer/host/players
+    // and HudComposer renders them via KitInput. Bind optionally by name so older Meitou builds keep using FaithfulScreens.
+    static bool s_nativeBound;
+    static PropertyInfo? s_nativeHud, s_hudComposer;
+    static FieldInfo? s_frontendDialogActive, s_kitInputField, s_kitFocusOrder;
+    static MethodInfo? s_composerKeyDown, s_composerTextInput, s_composerCommitEdit, s_kitOnKey;
+    static PropertyInfo? s_kitFocusedId, s_kitEditingId, s_kitEditBuffer, s_kitEditCaret;
+    static int s_frontendFocusStart;
+
+    /// <summary>True when all Native Meitou UI (HudComposer / KitInput) members bound on this Meitou build.</summary>
+    internal static bool NativeBound
+    {
+        get
+        {
+            BindNativeTypes();
+            return s_nativeHud is not null && s_hudComposer is not null && s_frontendDialogActive is not null
+                && s_kitInputField is not null && s_composerKeyDown is not null && s_composerTextInput is not null
+                && s_composerCommitEdit is not null && s_kitFocusOrder is not null && s_kitFocusedId is not null
+                && s_kitOnKey is not null && s_kitEditingId is not null && s_kitEditBuffer is not null && s_kitEditCaret is not null;
+        }
+    }
+
+    /// <summary>Optional Harmony prefix on HudComposer.DrawFrontendLayer to mark where modal dialog focusables start in KitInput._focusOrder.</summary>
+    internal static string PatchNative(Harmony harmony)
+    {
+        BindNativeTypes();
+        var composerType = s_hudComposer?.PropertyType;
+        var draw = composerType is null ? null : AccessTools.Method(composerType, "DrawFrontendLayer");
+        if (draw is null || s_kitInputField is null || s_kitFocusOrder is null)
+            return "native menu nav: OFF (HudComposer not present on this Meitou)";
+        harmony.Patch(draw, prefix: new HarmonyMethod(typeof(MenuAccess), nameof(FrontendDrawPrefix)));
+        return "native menu nav: HudComposer + KitInput bound";
+    }
+
+    static void FrontendDrawPrefix(object __instance)
+    {
+        try
+        {
+            if (s_kitInputField?.GetValue(__instance) is { } input && s_kitFocusOrder?.GetValue(input) is System.Collections.ICollection order)
+                s_frontendFocusStart = order.Count;
+        }
+        catch (Exception) { }
+    }
+
+    static void BindNativeTypes()
+    {
+        if (s_nativeBound) return;
+        s_nativeBound = true;
+        var pi = Access.PlayerInterface;
+        s_nativeHud = AccessTools.Property(pi, "NativeMeitouHud");
+        s_hudComposer = AccessTools.Property(pi, "HudComposer");
+        var composerType = s_hudComposer?.PropertyType;
+        if (composerType is null) return;
+        s_frontendDialogActive = AccessTools.Field(composerType, "_frontendDialogActive");
+        s_kitInputField = AccessTools.Field(composerType, "_input");
+        s_composerKeyDown = AccessTools.Method(composerType, "KeyDown", [typeof(Key), typeof(bool), typeof(bool)]);
+        s_composerTextInput = AccessTools.Method(composerType, "TextInput", [typeof(char)]);
+        s_composerCommitEdit = AccessTools.Method(composerType, "CommitEdit", System.Type.EmptyTypes);
+        var kitType = s_kitInputField?.FieldType;
+        if (kitType is null) return;
+        s_kitFocusOrder = AccessTools.Field(kitType, "_focusOrder");
+        s_kitFocusedId = AccessTools.Property(kitType, "FocusedId");
+        s_kitOnKey = AccessTools.Method(kitType, "OnKey", [typeof(Key), typeof(bool), typeof(bool)]);
+        s_kitEditingId = AccessTools.Property(kitType, "EditingId");
+        s_kitEditBuffer = AccessTools.Property(kitType, "EditBuffer");
+        s_kitEditCaret = AccessTools.Property(kitType, "EditCaret");
+    }
+
+    static (object Composer, object Input)? NativeMenu(object player)
+    {
+        BindNativeTypes();
+        if (s_nativeHud is null || s_hudComposer is null || s_frontendDialogActive is null || s_kitInputField is null) return null;
+        try
+        {
+            if (s_nativeHud.GetValue(player) is not true) return null;
+            if (s_hudComposer.GetValue(player) is not { } composer) return null;
+            if (s_frontendDialogActive.GetValue(composer) is not true) return null;
+            if (s_kitInputField.GetValue(composer) is not { } input) return null;
+            return (composer, input);
+        }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>Pure focus-order stepping within the modal slice <c>order[start..]</c> (falls back to all of <paramref name="order"/> if slice is empty).</summary>
+    public static ulong StepFocusId(IReadOnlyList<ulong> order, int start, ulong current, bool backwards)
+    {
+        if (order.Count == 0) return 0;
+        int lo = start >= 0 && start < order.Count ? start : 0;
+        int count = order.Count - lo;
+        if (count <= 0) return 0;
+        int idx = -1;
+        for (int i = 0; i < count; i++)
+        {
+            if (order[lo + i] == current) { idx = i; break; }
+        }
+        if (idx < 0) return backwards ? order[lo + count - 1] : order[lo];
+        return order[lo + (idx + (backwards ? -1 : 1) + count) % count];
+    }
+
+    public static bool FocusNext(object player, bool backwards)
+    {
+        if (NativeMenu(player) is { } nat && s_kitFocusOrder is not null && s_kitFocusedId is not null)
+        {
+            try
+            {
+                if (s_kitFocusOrder.GetValue(nat.Input) is not IReadOnlyList<ulong> order || order.Count == 0) return false;
+                ulong cur = s_kitFocusedId.GetValue(nat.Input) is ulong u ? u : 0UL;
+                ulong next = StepFocusId(order, s_frontendFocusStart, cur, backwards);
+                if (next == 0) return false;
+                s_kitFocusedId.SetValue(nat.Input, next);
+                return true;
+            }
+            catch (Exception e) { Log.Exception("native menu FocusNext", e); return false; }
+        }
+        return Bound(player) is { } h && Invoke(h, s_focusNext, [backwards]) is true;
+    }
+
+    public static bool ActivateFocused(object player)
+    {
+        if (NativeMenu(player) is { } nat && s_kitFocusedId is not null && s_kitOnKey is not null)
+        {
+            try
+            {
+                if (s_kitFocusedId.GetValue(nat.Input) is not ulong cur || cur == 0) return false;
+                return Invoke(nat.Input, s_kitOnKey, [Key.Enter, false, false]) is true;
+            }
+            catch (Exception e) { Log.Exception("native menu ActivateFocused", e); return false; }
+        }
+        return Bound(player) is { } h && Invoke(h, s_activate, []) is true;
+    }
 
     public static bool EditFocused(object player)
     {
+        if (NativeMenu(player) is { } nat && s_kitEditingId is not null)
+        {
+            try { return s_kitEditingId.GetValue(nat.Input) is ulong id && id != 0; }
+            catch (Exception) { return false; }
+        }
         if (Bound(player) is not { } h || s_hasFocus is null) return false;
         try { return s_hasFocus.GetValue(h) is true; }
         catch (Exception) { return false; }
     }
 
-    static FieldInfo? s_editField;
-    static PropertyInfo? s_editText, s_editCaret;
-
-    /// <summary>The focused box's text and caret (MyGuiScreenHost's edit buffer), for the keyboard's own line; null without one.</summary>
+    /// <summary>The focused box's text and caret (MyGuiScreenHost or native KitInput edit buffer), for the keyboard's own line; null without one.</summary>
     public static (string Text, int Caret)? EditText(object player)
     {
+        if (NativeMenu(player) is { } nat && s_kitEditingId is not null && s_kitEditBuffer is not null && s_kitEditCaret is not null)
+        {
+            try
+            {
+                if (s_kitEditingId.GetValue(nat.Input) is not ulong id || id == 0) return null;
+                return (s_kitEditBuffer.GetValue(nat.Input) as string ?? "", s_kitEditCaret.GetValue(nat.Input) is int c ? c : -1);
+            }
+            catch (Exception) { return null; }
+        }
         if (Bound(player) is not { } h) return null;
         try
         {
@@ -291,9 +433,26 @@ public static class MenuAccess
         catch (Exception) { return null; }
     }
 
-    public static bool Type(object player, char c) => Bound(player) is { } h && Invoke(h, s_textInput, [c]) is true;
+    public static bool Type(object player, char c)
+    {
+        if (NativeMenu(player) is { } nat && s_composerTextInput is not null)
+            return Invoke(nat.Composer, s_composerTextInput, [c]) is true;
+        return Bound(player) is { } h && Invoke(h, s_textInput, [c]) is true;
+    }
 
-    public static bool Backspace(object player) => Bound(player) is { } h && Invoke(h, s_backspace, []) is true;
+    public static bool Backspace(object player)
+    {
+        if (NativeMenu(player) is { } nat && s_kitOnKey is not null)
+            return Invoke(nat.Input, s_kitOnKey, [Key.Backspace, false, false]) is true;
+        return Bound(player) is { } h && Invoke(h, s_backspace, []) is true;
+    }
+
+    /// <summary>Commits an active inline text edit in Native Meitou UI (no-op on Faithful screens).</summary>
+    public static void CommitEdit(object player)
+    {
+        if (NativeMenu(player) is { } nat && s_composerCommitEdit is not null)
+            Invoke(nat.Composer, s_composerCommitEdit, []);
+    }
 
     /// <summary>
     /// Up / Down for the list that has the keyboard. A top screen whose list has not been clicked yet (the load list) gets the keyboard on
@@ -301,6 +460,13 @@ public static class MenuAccess
     /// </summary>
     public static bool ListStep(object player, bool up)
     {
+        if (NativeMenu(player) is { } nat)
+        {
+            var open = Access.OpenScreens(player);
+            if (open.Count > 0 && open[^1] is "new-game" or "file" && s_composerKeyDown is not null)
+                return Invoke(nat.Composer, s_composerKeyDown, [up ? Key.Up : Key.Down, false, false]) is true;
+            return false;   // other native dialogs (menu, load, save, message, multiplayer) step through FocusNext
+        }
         if (Bound(player) is not { } h || s_listKey is null) return false;
         if (Invoke(h, s_listKey, [up ? s_up : s_down]) is true) return true;
         if (!GiveListTheKeyboard(player, h)) return false;

@@ -52,10 +52,87 @@ public static class CatsLink
         s_toggle = t.GetMethod("Toggle", F, [typeof(string)]);
         s_close = t.GetMethod("Close", F, [typeof(string)]);
         s_pad = t.GetMethod("Pad", F, [typeof(string), typeof(string)]);   // CatsApi v2: picking on the pad (absent before v2)
+        // CatsApi v3 (CATS 0.9.0, "aim to call", 2026-12-15): hold aim, the part under the crosshair is called
+        s_aim = t.GetMethod("Aim", F, [typeof(string), typeof(bool)]);
+        s_aimPoint = t.GetMethod("AimPoint", F, [typeof(string), typeof(float), typeof(float)]);
+        s_step = t.GetMethod("StepPart", F, [typeof(string), typeof(int)]);
+        s_next = t.GetMethod("NextTarget", F, [typeof(string)]);
+        s_commit = t.GetMethod("Commit", F, [typeof(string)]);
+        s_sticky = t.GetMethod("SetSticky", F, [typeof(string), typeof(string)]);
+        s_aiming = t.GetProperty("Aiming", F);
+        s_stickyNow = t.GetProperty("Sticky", F);
         return t;
     }
 
-    public static void Reset() { s_type = null; s_lookedAt = -1; s_picking = s_available = null; s_toggle = s_close = s_pad = null; }
+    public static void Reset()
+    {
+        s_type = null; s_lookedAt = -1; s_picking = s_available = s_aiming = s_stickyNow = null; s_toggle = s_close = s_pad = null;
+        s_aim = s_aimPoint = s_step = s_next = s_commit = s_sticky = null; s_aimOn = false;
+    }
+
+    static MethodInfo? s_aim, s_aimPoint, s_step, s_next, s_commit, s_sticky;
+    static PropertyInfo? s_aiming, s_stickyNow;
+    static bool s_aimOn;
+    /// <summary>The middle mouse button held, from the window's mouse (Look.Frame): CATS's aim on the mouse out of the carbine.</summary>
+    public static bool? RawMiddle { get; set; }
+
+    /// <summary>CATS has aim to call (CatsApi v3): LT / the middle mouse button / the carbine's sights aim, the part under the crosshair is called.</summary>
+    public static bool HasAim => Find() is not null && s_aim is not null && s_aimPoint is not null;
+
+    /// <summary>CATS is aiming now (its own state).</summary>
+    public static bool Aiming => HasAim && Get(s_aiming);
+
+    /// <summary>The sticky call now ("" none).</summary>
+    public static string Sticky
+    {
+        get
+        {
+            if (Find() is null || s_stickyNow is null) return "";
+            try { return s_stickyNow.GetValue(null) as string ?? ""; }
+            catch { return ""; }
+        }
+    }
+
+    /// <summary>
+    /// Once a frame: aim while <paramref name="want"/>, the crosshair's pixel handed over each frame; a change of mind is said once (Aim(false)
+    /// plays the plan, as CATS defines it).
+    /// </summary>
+    public static void AimFrame(bool want, System.Numerics.Vector2 crosshair)
+    {
+        if (!HasAim) { s_aimOn = false; return; }
+        try
+        {
+            if (want != s_aimOn)
+            {
+                s_aim!.Invoke(null, [Caller, want]);
+                s_aimOn = want;
+                Counters.Add(want ? "cats.aim_on" : "cats.aim_off");
+            }
+            if (want && float.IsFinite(crosshair.X) && float.IsFinite(crosshair.Y)) s_aimPoint!.Invoke(null, [Caller, crosshair.X, crosshair.Y]);
+        }
+        catch (Exception e) { Log.Exception("CATS aim", e); s_aimOn = false; }
+    }
+
+    /// <summary>D-pad up (-1, towards the head) / down (+1) while aiming.</summary>
+    public static bool Step(int dir) => Invoke(s_step, [Caller, dir], "cats.step");
+    /// <summary>R3 while aiming: the next target.</summary>
+    public static bool Next() => Invoke(s_next, [Caller], "cats.next");
+    /// <summary>RT or a left click while aiming with a melee weapon: queue a swing at the lit part.</summary>
+    public static bool Commit() => Invoke(s_commit, [Caller], "cats.commit");
+    /// <summary>The ATTACKS page: a sticky call on a part ("" clears).</summary>
+    public static bool SetSticky(string part) => Invoke(s_sticky, [Caller, part], "cats.sticky");
+
+    static bool Invoke(MethodInfo? m, object?[] args, string counter)
+    {
+        if (Find() is null || m is null) return false;
+        try
+        {
+            bool ok = m.Invoke(null, args) is true;
+            Counters.Add(ok ? counter : counter + "_refused");
+            return ok;
+        }
+        catch (Exception e) { Log.Exception("CATS " + m.Name, e); return false; }
+    }
 
     static MethodInfo? s_pad;
 

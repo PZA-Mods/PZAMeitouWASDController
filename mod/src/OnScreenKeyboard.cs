@@ -142,7 +142,7 @@ public static class OnScreenKeyboard
         if (Pad.WasPressed(PadButton.South) && !s_swallowA)
         {
             var (c, delete, close, clear) = s_grid.Press();
-            if (close) Hide("done");
+            if (close) { MenuAccess.CommitEdit(player); Hide("done"); }
             else if (clear) Clear(player);
             else if (delete) Delete(player);
             else if (c != '\0') Type(player, c);
@@ -203,13 +203,15 @@ public static class OnScreenKeyboard
                 string label = r == 4 ? Strings.Get("keyboard." + KeyGrid.Bottom[c].ToString().ToLowerInvariant())
                     : (s_grid.Caps ? char.ToUpperInvariant(KeyGrid.Rows[r][c]) : KeyGrid.Rows[r][c]).ToString();
                 if (r == 4 && KeyGrid.Bottom[c] == KeyKind.Caps && s_grid.Caps) label = Strings.Get("keyboard.caps_on");
-                SquadWheel.Centred(o, label, x + kw / 2, y + key * 0.3f, lit ? SquadWheel.Gold : SquadWheel.Ink, (r == 4 ? 0.95f : 1.2f) * s);
+                float ts = MathF.Max(1f, s);
+                SquadWheel.Centred(o, label, x + kw / 2, y + key * 0.3f, lit ? SquadWheel.Gold : SquadWheel.Ink, (r == 4 ? 1.0f : 1.25f) * ts);
             }
         }
-        SquadWheel.Centred(o, Strings.Get("keyboard.hint"), w / 2f, ky + 5 * (key + gap) + 12 * s, SquadWheel.Faint, 0.85f * s);
+        float hts = MathF.Max(1f, s);
+        SquadWheel.Centred(o, Strings.Get("keyboard.hint"), w / 2f, ky + 5 * (key + gap) + 12 * s, SquadWheel.Faint, 0.95f * hts);
         string shown = s_caret >= 0 && s_caret <= s_text.Length ? s_text.Insert(s_caret, "|") : s_text + "|";
         if (shown.Length > 48) shown = "..." + shown[^45..];   // the end of a long name, where the typing is
-        SquadWheel.Centred(o, shown, w / 2f, y0 + line * 0.28f, SquadWheel.Ink, 1.25f * s);
+        SquadWheel.Centred(o, shown, w / 2f, y0 + line * 0.28f, SquadWheel.Ink, 1.3f * hts);
         o.Flush(w, h);
     }
 }

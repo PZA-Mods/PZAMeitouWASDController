@@ -24,6 +24,8 @@ public sealed record JumpCommand(CharacterId Id, JumpClip Clip, bool Quick = fal
     /// <summary>The planned leap's landing (LeapRules.Plan by the host; 0.11.0): set with Clip Forward, the
     /// character is carried there along the arc (LeapSystem) instead of the clip's own ground travel.</summary>
     public Vector3? Land { get; init; }
+    /// <summary>Per-character steered flag carried across multiplayer (0.12.4); server also accepts local TumbleSystem.SteeredIs.</summary>
+    public bool Steered { get; init; }
 }
 
 public sealed class JumpSystem : ITickSystem, IStateHashed
@@ -61,6 +63,13 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
 
     /// <summary>The character playing a jump now in <paramref name="world"/>, for the host (it steers nobody during the clip); false when none.</summary>
     public static bool Jumping(object world, CharacterId id, long tick) => PlayingClip(world, id, tick) is not null;
+
+    public static CharacterId[] ActiveIds(World world) =>
+        Of(world) is { } s && s._playing.Count > 0
+            ? s._playing.Where(kv => world.Tick < kv.Value.Start + kv.Value.Ticks).Select(kv => kv.Key).ToArray()
+            : [];
+
+    public static void ResetWorld(World world) { if (Of(world) is { } s) s._playing.Clear(); }
 
     /// <summary>This world's combat system (the jump's animation override reads it; World.SystemOf is internal).</summary>
     public static global::Meitou.Simulation.Combat.CombatSystem? CombatOf(object world) => Of(world)?._combat;
@@ -128,10 +137,11 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
         string? why;
         long tick = world.Tick;
         if (!Registered) why = "no_source";
+        else if (Admin.IsWorldOff(world)) why = "world_off";
         else if (!_techniques.ContainsKey(j.Clip)) why = "no_technique";
         else if (!table.TryResolveNext(j.Id, out int slot) || table.Cold(slot) is not { } cold) why = "gone";
         else if (!cold.IsPlayer) why = "not_player";
-        else if (!TumbleSystem.SteeredIs(j.Id)) why = "not_steered";
+        else if (!j.Steered && !TumbleSystem.SteeredIs(j.Id)) why = "not_steered";
         else
         {
             bool down = cold.Medical is not { Dead: false, Incapacitated: false };
@@ -190,15 +200,18 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
         if (Of(world) is { } s && s._playing.Remove(id)) Counters.Add("jump.cancelled_by_glide");
     }
 
-    /// <summary>Plays the soft landing (pza_land_soft) for <paramref name="id"/> from <paramref name="tick"/>: the glider's touch-down. Serial
-    /// phases only; nothing when the clip's technique is missing.</summary>
-    public static void Land(object world, CharacterId id, long tick)
+    /// <summary>Plays a landing clip for <paramref name="id"/> from <paramref name="tick"/>: the glider's or flight's touch-down. The soft one
+    /// (pza_land_soft) unless <paramref name="clip"/> asks for the hard one (pza_land_hard, landings by impact speed, Landings.cs); a missing
+    /// hard clip falls back to the soft one. Serial phases only; nothing when no landing clip's technique is there.</summary>
+    public static void Land(object world, CharacterId id, long tick, JumpClip clip = JumpClip.LandSoft)
     {
-        if (Of(world) is not { } s || !s._techniques.ContainsKey(JumpClip.LandSoft) || s._world is not { } w) return;
-        int ticks = JumpRules.Ticks(JumpClip.LandSoft, w.TickSeconds);
-        s._playing[id] = new Playing(JumpClip.LandSoft, tick, ticks, tick + ticks + (long)MathF.Ceiling(JumpRules.Cooldown / w.TickSeconds), false);
+        if (Of(world) is not { } s || s._world is not { } w) return;
+        if (clip != JumpClip.LandHard || !s._techniques.ContainsKey(JumpClip.LandHard)) clip = JumpClip.LandSoft;
+        if (!s._techniques.ContainsKey(clip)) return;
+        int ticks = JumpRules.Ticks(clip, w.TickSeconds);
+        s._playing[id] = new Playing(clip, tick, ticks, tick + ticks + (long)MathF.Ceiling(JumpRules.Cooldown / w.TickSeconds), false);
         s._started++;
-        Counters.Add("jump.started." + JumpRules.Name(JumpClip.LandSoft));
+        Counters.Add("jump.started." + JumpRules.Name(clip));
     }
 
     readonly List<Vector3> _triangles = [];
@@ -256,6 +269,45 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
     public const float ArmsBackFrame = 0.25f;
     Technique? _armsBack;
 
+    /// <summary>The flight clips (2026-12-11; user: "fly hover and fly land are both great for their respective contextual moments", then
+    /// "Yes, hook them up!" for the redone take-off, cruise and dive): the data mod's techniques on the Motion Lab's pza_fly_* clips.
+    /// take-off (1.4 s: dip, straight-legged push, arms sweep up, rise into the hover hang) plays once from TakeoffSkip as flight leaves
+    /// the ground; hover (3.3 s loop) in Hover mode; cruise (2.5 s loop, the body lying along the path, 80 deg) in Cruise mode; dive
+    /// (2.5 s loop, head first 60 deg down, 150 deg) in Dive mode; close above the ground the landing's reach (its first LandReachShare),
+    /// deeper the nearer the ground. Where a clip's technique is missing the Flight pose setting shows as before. Cruise and dive lean
+    /// the body themselves, so FlightVisual takes their lean (ClipLean) off its own whole-body pitch.</summary>
+    public const string FlyHoverAnim = "pza_fly_hover", FlyLandAnim = "pza_fly_land", FlyTakeoffAnim = "pza_fly_takeoff",
+        FlyCruiseAnim = "pza_fly_cruise", FlyDiveAnim = "pza_fly_dive";
+    public const float FlyHoverLength = 3.3f, FlyLoopLength = 2.5f, FlyTakeoffLength = 1.4f, TakeoffSkip = 0.40f,
+        LandReachAbove = 40f, LandReachShare = 0.18f;
+    /// <summary>How far each clip leans the body by itself (radians, + = top forward): cruise 80 deg, dive 150 deg.</summary>
+    public static float ClipLean(string? clip) => clip switch { "cruise" => 1.3962634f, "dive" => 2.6179938f, _ => 0f };
+    readonly Dictionary<string, Technique> _fly = new(StringComparer.Ordinal);
+    volatile string? _lastFlightClip;
+
+    /// <summary>The flight clip the source last showed for the flyer (what FlightVisual must allow for), or null.</summary>
+    public static string? ShownFlightClip(object world) => Of(world)?._lastFlightClip;
+
+    static float Loop(double seconds, float length) => (float)((seconds % length + length) % length / length);
+
+    /// <summary>The flight clip for this moment (pure: the checks drive it). takeoffAge = seconds since a take-off from the ground (NaN
+    /// when flight started in the air); above = height over the ground (world units); seconds = game time for the loops.</summary>
+    public static (string Clip, float Progress)? FlightClip(FlightMode mode, float above, double seconds, float takeoffAge = float.NaN)
+    {
+        if (float.IsFinite(takeoffAge) && takeoffAge >= 0f && TakeoffSkip + takeoffAge < FlyTakeoffLength)
+            return ("takeoff", (TakeoffSkip + takeoffAge) / FlyTakeoffLength);
+        if (float.IsFinite(above) && above < LandReachAbove && above > 0f)
+            return ("land", Math.Clamp(LandReachShare * (1f - above / LandReachAbove), 0f, LandReachShare));
+        if (!double.IsFinite(seconds)) return null;
+        return mode switch
+        {
+            FlightMode.Hover => ("hover", Loop(seconds, FlyHoverLength)),
+            FlightMode.Cruise => ("cruise", Loop(seconds, FlyLoopLength)),
+            FlightMode.Dive => ("dive", Loop(seconds, FlyLoopLength)),
+            _ => null,
+        };
+    }
+
     /// <summary>The data mod's techniques by anim name (the first of each name).</summary>
     void FindTechniques()
     {
@@ -268,6 +320,12 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
         }
         _armsBack = _combat.Techniques.FirstOrDefault(t => t.AnimName == ArmsBackAnim);
         Counters.Add(_armsBack is null ? "flight.pose_no_armsback" : "flight.pose_armsback_found");
+        _fly.Clear();
+        foreach (var (key, anim) in new[] { ("hover", FlyHoverAnim), ("land", FlyLandAnim), ("takeoff", FlyTakeoffAnim), ("cruise", FlyCruiseAnim), ("dive", FlyDiveAnim) })
+        {
+            if (_combat.Techniques.FirstOrDefault(t => t.AnimName == anim) is { } t) _fly[key] = t;
+            Counters.Add(_fly.ContainsKey(key) ? "flight.clip_" + key + "_found" : "flight.clip_no_" + key);
+        }
         if (_techniques.Count == 0) Log.Line(Strings.Get("log.jump_no_data"));
         Counters.Add("jump.techniques." + _techniques.Count);
     }
@@ -280,6 +338,18 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
     public static (Technique Technique, float Progress)? Answer(object world, CharacterId id, long tick)
     {
         if (Of(world) is not { } s) return null;
+        // controlled flight: the flight clips where they fit (hovering; the reach before a landing), the Flight pose elsewhere
+        if (FlightSystem.Flying(world, id) && FlightSystem.Now(world) is { } fs && s._world is { } fw
+            && FlightClip(fs.Mode, FlightSystem.AboveGround(world, id), tick * fw.TickSeconds, FlightSystem.TakeoffAge(world, id)) is { } fc)
+        {
+            if (s._fly.TryGetValue(fc.Clip, out var tech))
+            {
+                if (fc.Clip != s._lastFlightClip) { s._lastFlightClip = fc.Clip; Counters.Add("flight.clip_" + fc.Clip); }
+                return (tech, fc.Progress);
+            }
+            s._lastFlightClip = null;
+        }
+        else s._lastFlightClip = null;
         // controlled flight & glider: hold pza_jump_forward at its apex while airborne
         if (FlightSystem.Flying(world, id) && Driver.Settings.FlightPose != "Jump" && s._armsBack is { } back)
             return (back, ArmsBackFrame);

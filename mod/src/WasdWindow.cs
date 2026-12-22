@@ -126,7 +126,8 @@ public static class WasdWindow
         PzaWindow.TabText(b, "Tabs", 1, Strings.Get("tab.keys"));
         PzaWindow.TabText(b, "Tabs", 2, Strings.Get("tab.help"));
 
-        b.Text["lbState"] = Strings.Format(Driver.On ? "win.state_on" : "win.state_off", Keys.Of(KeyAction.Toggle));
+        b.Text["lbState"] = Driver.SteppedAside ? Strings.Get("win.multiplayer")   // a joined multiplayer game without net shim (0.12.2-test.7)
+            : Strings.Format(Driver.On ? "win.state_on" : "win.state_off", Keys.Of(KeyAction.Toggle));
         b.Text["On"] = Pick("win.on", Driver.On);
         b.Text["Off"] = Pick("win.off", !Driver.On);
         b.Text["lbCamera"] = Strings.Get("win.camera");
@@ -241,8 +242,8 @@ public static class WasdWindow
             case "DialNormal": Driver.SetSetting(nameof(DcSettings.DialTime), "Normal"); break;
             case "LedgesStop": Driver.SetSetting(nameof(DcSettings.Ledges), "Stop"); Counters.Add("ledge.setting_stop"); break;
             case "LedgesFall" when LedgePatch.Installed: Driver.SetSetting(nameof(DcSettings.Ledges), "Fall"); Counters.Add("ledge.setting_fall"); break;
-            case "ManualCombatOn" when ManualCombatLink.Available: ManualCombatLink.SetEnabled(true, Driver.Player is { } p1 ? Access.Session(p1) : null, "window"); break;
-            case "ManualCombatOff" when ManualCombatLink.Available: ManualCombatLink.SetEnabled(false, Driver.Player is { } p2 ? Access.Session(p2) : null, "window"); break;
+            case "ManualCombatOn" when ManualCombatLink.Available: ManualCombatLink.SetEnabled(true, Driver.Player is { } p1 ? Access.View(p1)?.Local : null, "window"); break;
+            case "ManualCombatOff" when ManualCombatLink.Available: ManualCombatLink.SetEnabled(false, Driver.Player is { } p2 ? Access.View(p2)?.Local : null, "window"); break;
             case "WeaponAuto" when Driver.Player is { } w1: OrdersDial.PickWeapon(w1, WeaponPick.Auto); Counters.Add("weapon.window"); break;
             case "WeaponHip" when Driver.Player is { } w2 && OrdersDial.HasHipWeapon(w2): OrdersDial.PickWeapon(w2, WeaponPick.Hip); Counters.Add("weapon.window"); break;
             case "WeaponFists" when Driver.Player is { } w3: OrdersDial.PickWeapon(w3, WeaponPick.Fists); Counters.Add("weapon.window"); break;

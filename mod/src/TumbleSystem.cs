@@ -21,7 +21,10 @@ using Meitou.Simulation.Ragdolls;
 namespace PZA.WASDControl.Meitou;
 
 /// <summary>Start a tumble for <see cref="Id"/> with the throw <see cref="Push"/> (world units/s).</summary>
-public sealed record TumbleCommand(CharacterId Id, Vector3 Push) : SimCommand;
+public sealed record TumbleCommand(CharacterId Id, Vector3 Push) : SimCommand
+{
+    public bool Steered { get; init; }
+}
 
 public sealed class TumbleSystem : ITickSystem, IStateHashed
 {
@@ -87,9 +90,22 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
         Clear();
     }
 
+    public static bool Falling(World world, CharacterId id) =>
+        s_byWorld.TryGetValue(world, out var s) && s._tracker.Active && s._id == id;
+
+    public static CharacterId[] ActiveIds(World world) =>
+        s_byWorld.TryGetValue(world, out var s) && s._tracker.Active ? [s._id] : [];
+
+    public static void ResetWorld(World world)
+    {
+        if (s_byWorld.TryGetValue(world, out var s) && s._tracker.Active)
+            Cancel(world, s._id);
+    }
+
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
         Bind(world);
+        Admin.HandleCommands(world, commands);
         foreach (var c in commands)
             if (c is TumbleCommand t) Start(world, t);
     }
@@ -163,9 +179,10 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
         var table = world.Characters;
         string why;
         if (!LedgePatch.Installed) why = "no_patch";
+        else if (Admin.IsWorldOff(world)) why = "world_off";
         else if (!table.TryResolveNext(t.Id, out int slot) || table.Cold(slot) is not { } cold) why = "gone";
         else if (!cold.IsPlayer) why = "not_player";   // never an NPC
-        else if (!IsSteered(t.Id)) why = "not_steered";   // never another squad member
+        else if (!t.Steered && !IsSteered(t.Id)) why = "not_steered";   // never another squad member
         else if (!Free(cold)) why = "not_free";
         else if (cold.Medical is not { Dead: false, Incapacitated: false }) why = "down";
         else if (_ragdolls is null || !_ragdolls.HasRagdoll(cold)) why = "no_ragdoll";

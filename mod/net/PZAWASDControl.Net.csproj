@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PZA's WASD & Controller Support for Meitou: the net shim (multiplayer; author PZA, GPLv3 or later).
+       Built against a Meitou with the networked mod API (0.27.1-nightly.20261213.4+ / 0.28.0+, code-mod API 9).
+       The main mod stays built against Meitou 0.20.1 and loads this assembly on demand (NetLink.cs) only when
+       ModContext.RegisterCommand exists. Sits at the mod folder root (parity hashes it), NOT listed in meitou.json. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>PZAWASDControl.Net</AssemblyName>
+    <RootNamespace>PZA.WASDControl.Net</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Version>0.12.4</Version>
+    <Authors>PZA</Authors>
+    <Company>PZA</Company>
+    <Product>PZA's WASD &amp; Controller Support for Meitou: multiplayer</Product>
+    <Copyright>PZA, GPLv3 or later</Copyright>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=PZAMeitouDirectControl/mod/net</PathMap>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+  </PropertyGroup>
+  <PropertyGroup>
+    <MainDll Condition="'$(MainDll)' == ''">$(MSBuildThisFileDirectory)..\bin\Release\net11.0\PZAWASDControl.dll</MainDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="MeitouClient"><HintPath>$(NetMeitouDir)\MeitouClient.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Meitou.Simulation"><HintPath>$(NetMeitouDir)\Meitou.Simulation.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Meitou.Core"><HintPath>$(NetMeitouDir)\Meitou.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Meitou.Data"><HintPath>$(NetMeitouDir)\Meitou.Data.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="PZAWASDControl"><HintPath>$(MainDll)</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <Target Name="CheckNetInputs" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(NetMeitouDir)\MeitouClient.dll')" Text="MeitouClient.dll not found in NetMeitouDir='$(NetMeitouDir)' (pass -NetMeitouDir)" />
+    <Error Condition="!Exists('$(MainDll)')" Text="MainDll='$(MainDll)' not found: build the main assembly first" />
+  </Target>
+</Project>

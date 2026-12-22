@@ -27,13 +27,14 @@ public static class Look
     {
         if (!Driver.On || Views.Current == View.Normal || Driver.Player is not { } player) return false;
 
-        var session = Access.Session(player);
-        if (session.Camera.IsFree || Access.ModalOpen(player) || Access.UiCapturesPointer(player) || Access.UiEditing(player)) return false;
+        var session = Access.View(player);
+        if (session is null || session.Camera.IsFree || Access.ModalOpen(player) || Access.UiCapturesPointer(player) || Access.UiEditing(player)) return false;
         if (Access.ContextMenuOpen(player)) return false;
         if (WasdWindow.FullOpen) return false;
         if (WindowOpen(player)) return false;   // trade, inventory, loot, conversation...: the cursor is the window's   // the window's buttons need the cursor   // a context menu's rows need the cursor
 
         var input = session.Input;
+        if (input is null) return true;
         // Alt frees the cursor, but not the pad's ZL highlight (it holds Alt for the game; the crosshair stays).
         if (Driver.PadHighlight) return !input.IsHeld(Binding.Of(Key.RightAlt));
         return !input.IsHeld(Binding.Of(Key.LeftAlt)) && !input.IsHeld(Binding.Of(Key.RightAlt));
@@ -47,7 +48,7 @@ public static class Look
     public static readonly HashSet<string> CursorWindows =
     [
         "inventory", "bag", "loot", "loot-bag", "trader", "limbs", "overview", "prospect", "dialogue", "message", "menu", "build",
-        "tutorials", "editor", "stats", "file",
+        "tutorials", "editor", "stats", "file", "load", "save", "new-game", "import", "multiplayer", "host", "players", "exchange", "shop-sign",
     ];
 
     /// <summary>
@@ -55,7 +56,7 @@ public static class Look
     /// game and import screens are front end only; load, save, the menu, files, messages and the editor are when no player character is in
     /// the world (in a game they are the Esc menu's, and the in-game pad keeps them).
     /// </summary>
-    static readonly HashSet<string> FrontendOnly = ["title", "new-game", "import"], FrontendShared = ["menu", "save", "load", "message", "editor", "file"];
+    static readonly HashSet<string> FrontendOnly = ["title", "new-game", "import"], FrontendShared = ["menu", "save", "load", "message", "editor", "file", "multiplayer", "host", "players"];
 
     /// <summary>Whether the pad works the front end now (pure: the offline check and the fuzzer drive it).</summary>
     public static bool Frontend(IEnumerable<string> open, bool playerInWorld)
@@ -107,7 +108,9 @@ public static class Look
     }
 
     /// <summary>Turns the rig by the tick's mouse movement while the look is on (the rig's own turn needs Orbit held, so nothing doubles).</summary>
-    public static void Turn(WorldSession session, ActionState state)
+    public static void Turn(WorldSession session, ActionState state) => Turn(SessionView.Of(session)!, state);
+
+    public static void Turn(SessionView session, ActionState state)
     {
         if (!s_wasOn || state.MouseDelta == Vector2.Zero) return;
 
@@ -145,6 +148,9 @@ public static class Look
     public static void Frame(object gameLoop)
     {
         Access.RememberLoop(gameLoop);
+        CarbineLink.RawRight = TestHook.ForceRight ?? Access.RawButtonDown(gameLoop, "Right");   // the buttons as the mouse holds them (the carbine's sights, full auto)
+        CarbineLink.RawLeft = Access.RawButtonDown(gameLoop, "Left");
+        CatsLink.RawMiddle = Access.RawButtonDown(gameLoop, "Middle");
         // Asked here every frame too: Meitou calls GameHost.MouseLook only on a mouse move or while already pinned (GameLoop.PreparePointer
         // short-circuits on a null anchor), so after Z / N the look turned on, pinned and centred only at the first mouse move (play test
         // 2026-11-17: "still relies on player to move the mouse first, then it snaps").
@@ -164,14 +170,14 @@ public static class Look
         // Not pinned yet (Meitou pins on the first mouse move): pin at the centre now, so the crosshair is there without touching the mouse.
         if (Access.LoopAnchor(gameLoop) is null && Access.PinNow(gameLoop, centre))
         {
-            Access.Session(player).Input.SetMousePosition(centre.X, centre.Y);
+            Access.View(player)?.Input?.SetMousePosition(centre.X, centre.Y);
             Counters.Add("look.pinned");
             s_centrePending = false;
             return;
         }
 
         Access.CentrePointer(gameLoop, centre);
-        Access.Session(player).Input.SetMousePosition(centre.X, centre.Y);
+        Access.View(player)?.Input?.SetMousePosition(centre.X, centre.Y);
         Counters.Add(s_centrePending ? "look.centred" : "look.recentred");
         s_centrePending = false;
     }

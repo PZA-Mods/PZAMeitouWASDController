@@ -130,16 +130,16 @@ public static class Prompts
         // the glider and flight have controls of their own: their strip shows with the keyboard too, worded for it
         bool keyboard = !PadInUse;
         if (keyboard && place is not (Place.Glide or Place.Flight or Place.Vehicle)) return;
-        float s = h / 1080f, scale = 0.9f * s, pad = 10 * s;
+        float s = MathF.Max(1f, h / 1080f), scale = 1.1f * s, pad = 12 * s;
         // A with nothing under the crosshair jumps: named as the safe verb would be
         string? a = SafeExtra.Verb ?? (Driver.JumpOn ? Strings.Get("prompt.jump_verb") : null);
         string line = Fit(For(place, a, keyboard), w - 80 * s, t => o.MeasureText(t, scale));
         if (line.Length == 0) return;
-        float tw = o.MeasureText(line, scale), x0 = (w - tw) / 2 - pad, x1 = (w + tw) / 2 + pad, y0 = 8 * s, y1 = y0 + 30 * s;
+        float tw = o.MeasureText(line, scale), x0 = (w - tw) / 2 - pad, x1 = (w + tw) / 2 + pad, y0 = 8 * s, y1 = y0 + 34 * s;
         o.Flush(w, h);
         o.Triangle(new(x0, y0), new(x1, y0), new(x1, y1), SquadWheel.Back);
         o.Triangle(new(x0, y0), new(x1, y1), new(x0, y1), SquadWheel.Back);
-        SquadWheel.Centred(o, line, w / 2f, y0 + 6 * s, SquadWheel.Ink, scale);
+        SquadWheel.Centred(o, line, w / 2f, y0 + 7 * s, SquadWheel.Ink, scale);
         o.Flush(w, h);
         Counters.Add(DrawnKeys[(int)place]);
     }

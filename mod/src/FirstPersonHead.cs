@@ -9,6 +9,7 @@
 // Patches (found by reflection, optional, logged): CharacterRenderer.HiddenFlags (Meitou 0.20.1+) and CharacterRenderer.ShowsNow (0.22+; without
 // it a rigid hat stays drawn on older builds).
 using System.Collections;
+using System.Linq.Expressions;
 using System.Reflection;
 using HarmonyLib;
 
@@ -30,14 +31,20 @@ public static class FirstPersonHead
 
     /// <summary>Whether a mark set at <paramref name="setAt"/> still holds at <paramref name="now"/> (pure: the check and the fuzzer).</summary>
     public static bool Fresh(long setAt, long now) => now - setAt >= 0 && now - setAt < HoldMs;
-    static FieldInfo? s_partShared, s_partIsBody, s_partOnHead, s_liveAsset, s_states, s_stateAsset;
+    static FieldInfo? s_states, s_stateAsset;
+    static Func<object, bool>? s_getShared, s_getIsBody, s_getOnHead;
     static MethodInfo? s_drawKey;
+    static MemberInfo? s_drawKeyVia;
+
+    /// <summary>True once DrawKey resolved on GameHost (or GameHost.Characters on Meitou 0.26.3+).</summary>
+    public static bool DrawKeyBound => s_drawKey is not null;
 
     /// <summary>Headless test runs only (TestHook "fphead off"): the hiding off, for a before picture in the same run.</summary>
     public static bool TestOff;
 
-    /// <summary>Whether the head is hidden now: first person on and drawn by WASD, no Kit shot, no Photo Mode (pure: the check).</summary>
-    public static bool Wanted(bool on, View view, bool kitShot, bool photoMode) => on && view == View.First && !kitShot && !photoMode;
+    /// <summary>Whether the head is hidden now: first person on, setting On, drawn by WASD, no Kit shot, no Photo Mode (pure: the check).</summary>
+    public static bool Wanted(bool on, View view, bool kitShot, bool photoMode, string setting = "On") =>
+        on && view == View.First && !kitShot && !photoMode && !string.Equals(setting, "Off", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The installed patches, for the log.</summary>
     public static string Apply(Harmony harmony)
@@ -47,29 +54,42 @@ public static class FirstPersonHead
         var shaders = AccessTools.TypeByName("Meitou.Game.Rendering.Characters.CharacterShaders");
         if (renderer is null || part is null) return "first person head: OFF (CharacterRenderer / AssetPart not found): the head stays drawn";
         if (shaders?.GetField("Headless", BindingFlags.Public | BindingFlags.Static)?.GetValue(null) is uint flag) s_headlessFlag = flag;
-        s_partShared = AccessTools.Field(part, "Shared");
-        s_partIsBody = AccessTools.Field(part, "IsBody");
-        s_partOnHead = AccessTools.Field(part, "OnHead");
+        var fShared = AccessTools.Field(part, "Shared");
+        var fIsBody = AccessTools.Field(part, "IsBody");
+        var fOnHead = AccessTools.Field(part, "OnHead");
+        s_getShared = fShared is null ? null : CompileBoolField(part, fShared);
+        s_getIsBody = fIsBody is null ? null : CompileBoolField(part, fIsBody);
+        s_getOnHead = fOnHead is null ? null : CompileBoolField(part, fOnHead);
         s_states = AccessTools.Field(renderer, "_states");
         var live = AccessTools.Inner(renderer, "Live");
-        s_liveAsset = live is null ? null : AccessTools.Field(live, "Asset");
+        var fLiveAsset = live is null ? null : AccessTools.Field(live, "Asset");
         var state = AccessTools.Inner(renderer, "CharState");
         s_stateAsset = state is null ? null : AccessTools.Field(state, "Asset");
+        if (AccessTools.TypeByName("Meitou.Game.GameHost") is { } hostType)
+            s_drawKey = PZA.MeitouUi.PzaHostShape.Find(hostType, "DrawKey", [typeof(global::Meitou.Simulation.CharacterId)], out s_drawKeyVia);
 
         var parts = new List<string>();
-        if (AccessTools.Method(renderer, "HiddenFlags") is { } flags && s_partShared is not null && s_partIsBody is not null)
+        if (AccessTools.Method(renderer, "HiddenFlags") is { } flags && s_getShared is not null && s_getIsBody is not null)
         {
             harmony.Patch(flags, postfix: new HarmonyMethod(typeof(FirstPersonHead), nameof(FlagsPostfix)));
             parts.Add("skinned head and gear (HiddenFlags)");
         }
-        if (AccessTools.Method(renderer, "ShowsNow") is { } shows && s_partOnHead is not null && s_liveAsset is not null)
+        if (AccessTools.Method(renderer, "ShowsNow") is { } shows && s_getOnHead is not null && live is not null && fLiveAsset is not null)
         {
-            harmony.Patch(shows, postfix: new HarmonyMethod(typeof(FirstPersonHead), nameof(ShowsPostfix)));
+            var holder = typeof(ShowsHook<>).MakeGenericType(live);
+            holder.GetMethod("Init")!.Invoke(null, [fLiveAsset]);
+            harmony.Patch(shows, postfix: new HarmonyMethod(holder.GetMethod("Postfix")!));
             parts.Add("hats and helmets on a head bone (ShowsNow)");
         }
         return parts.Count == 0 || s_states is null || s_stateAsset is null
             ? "first person head: OFF (the renderer's members not found): the head stays drawn"
             : "first person head: hides " + string.Join(" + ", parts);
+    }
+
+    static Func<object, bool> CompileBoolField(Type owner, FieldInfo field)
+    {
+        var p = Expression.Parameter(typeof(object), "o");
+        return Expression.Lambda<Func<object, bool>>(Expression.Field(Expression.Convert(p, owner), field), p).Compile();
     }
 
     /// <summary>Driver.OnFrame (host thread): the steered character's asset while the head should be hidden, else nothing.</summary>
@@ -93,9 +113,10 @@ public static class FirstPersonHead
             var ht = host.GetType();
             var gpu = AccessTools.Field(ht, "Gpu")?.GetValue(host);
             var chars = gpu is null ? null : AccessTools.Field(gpu.GetType(), "Characters")?.GetValue(gpu);
-            s_drawKey ??= AccessTools.Method(ht, "DrawKey", [typeof(global::Meitou.Simulation.CharacterId)]);
+            s_drawKey ??= PZA.MeitouUi.PzaHostShape.Find(ht, "DrawKey", [typeof(global::Meitou.Simulation.CharacterId)], out s_drawKeyVia);
             if (chars is null || s_drawKey is null || s_states?.GetValue(chars) is not IDictionary states) return null;
-            object key = s_drawKey.Invoke(host, [lead])!;
+            if (PZA.MeitouUi.PzaHostShape.Owner(host, s_drawKeyVia) is not { } owner) return null;
+            object key = s_drawKey.Invoke(owner, [lead])!;
             return states.Contains(key) && states[key] is { } state ? s_stateAsset?.GetValue(state) : null;
         }
         catch (Exception e)
@@ -105,18 +126,32 @@ public static class FirstPersonHead
         }
     }
 
-    /// <summary>HiddenFlags postfix: the steered character's body and skinned gear drawn headless.</summary>
+    /// <summary>HiddenFlags postfix: the steered character's body and skinned gear drawn headless (zero-alloc fast path when idle).</summary>
     static void FlagsPostfix(object part, object asset, ref uint __result)
     {
-        if (Hidden is not { } hidden || !ReferenceEquals(asset, hidden)) return;
-        if (s_partIsBody!.GetValue(part) is true || s_partShared!.GetValue(part) is true) __result |= s_headlessFlag;
+        if (s_asset is null || !ReferenceEquals(asset, s_asset)) return;
+        if (!Fresh(Interlocked.Read(ref s_setAt), Environment.TickCount64)) return;
+        if (s_getIsBody!(part) || s_getShared!(part)) __result |= s_headlessFlag;
     }
 
-    /// <summary>ShowsNow postfix: the steered character's hats and helmets on a head bone not shown.</summary>
-    static void ShowsPostfix(object part, object[] __args, ref bool __result)
+    /// <summary>Zero-allocation generic postfix for CharacterRenderer.ShowsNow(AssetPart, in Live): no object[] __args, no boxing of Live.</summary>
+    static class ShowsHook<TLive>
     {
-        if (!__result || Hidden is not { } hidden || __args.Length < 2 || __args[1] is not { } live) return;
-        if (!ReferenceEquals(s_liveAsset!.GetValue(live), hidden)) return;
-        if (s_partOnHead!.GetValue(part) is true && s_partShared!.GetValue(part) is not true && s_partIsBody!.GetValue(part) is not true) __result = false;
+        delegate object? AssetGetter(in TLive live);
+        static AssetGetter? s_getAsset;
+
+        public static void Init(FieldInfo assetField)
+        {
+            var p = Expression.Parameter(typeof(TLive).MakeByRefType(), "l");
+            s_getAsset = Expression.Lambda<AssetGetter>(Expression.Convert(Expression.Field(p, assetField), typeof(object)), p).Compile();
+        }
+
+        public static void Postfix(object __0, in TLive __1, ref bool __result)
+        {
+            if (!__result || s_asset is null) return;
+            if (!ReferenceEquals(s_getAsset!(in __1), s_asset)) return;
+            if (!Fresh(Interlocked.Read(ref s_setAt), Environment.TickCount64)) return;
+            if (s_getOnHead!(__0) && !s_getShared!(__0) && !s_getIsBody!(__0)) __result = false;
+        }
     }
 }

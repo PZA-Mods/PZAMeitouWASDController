@@ -35,7 +35,16 @@ public static class FlightVisual
     static long s_fired;
     static bool s_active;
     static long s_activeKey;
-    static float s_shownPitch, s_shownRoll, s_shownFovKick;
+    static float s_shownPitch, s_shownRoll, s_shownFovKick, s_lastLean;
+
+    /// <summary>The whole-body pitch to show under flight clip <paramref name="clip"/> (pure): the flight's pitch for upright clips;
+    /// for a leaning clip the flight's pitch less that clip's own level, within +-1.5 rad.</summary>
+    public static float PitchTarget(float flightPitch, string? clip)
+    {
+        if (!float.IsFinite(flightPitch)) return 0f;
+        float level = clip switch { "cruise" => FlightRules.CruiseLean, "dive" => FlightRules.MaxPitch, _ => float.NaN };
+        return float.IsFinite(level) ? Math.Clamp(flightPitch - level, -1.5f, 1.5f) : flightPitch;
+    }
     static long s_shownAt;
     static float s_windTimer, s_boostBurstCooldown;
     static bool s_wasFast;
@@ -91,6 +100,7 @@ public static class FlightVisual
         Volatile.Write(ref s_active, false);
         Volatile.Write(ref s_activeKey, 0L);
         Volatile.Write(ref s_shownPitch, 0f);
+        s_lastLean = 0f;
         Volatile.Write(ref s_shownRoll, 0f);
         Volatile.Write(ref s_shownFovKick, 0f);
         s_shownAt = 0;
@@ -132,7 +142,15 @@ public static class FlightVisual
             return;
         }
 
-        float pitch = Ease(Volatile.Read(ref s_shownPitch), fs.Pitch, dt);
+        // 2026-12-11: the cruise / dive clips lean the body themselves (JumpSystem.ClipLean); the whole-body pitch then carries only the
+        // flight's change from that clip's own level (cruise: CruiseLean, dive: MaxPitch), so the body ends at the flight's attitude
+        // plus the clip's extra lean, never both leans stacked. When the clip changes, the shown pitch takes the lean difference at
+        // once (the body keeps its place) and eases from there.
+        string? clip = world is not null ? JumpSystem.ShownFlightClip(world) : null;
+        float lean = JumpSystem.ClipLean(clip);
+        if (lean != s_lastLean) { Volatile.Write(ref s_shownPitch, Volatile.Read(ref s_shownPitch) + s_lastLean - lean); s_lastLean = lean; Counters.Add("flight.visual_lean_switch"); }
+        float target = PitchTarget(fs.Pitch, clip);
+        float pitch = Ease(Volatile.Read(ref s_shownPitch), target, dt);
         float roll = Ease(Volatile.Read(ref s_shownRoll), fs.Roll, dt);
         Volatile.Write(ref s_shownPitch, pitch);
         Volatile.Write(ref s_shownRoll, roll);

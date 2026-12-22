@@ -24,6 +24,9 @@ public static class TestHook
     /// <summary>The test holds W toward this world direction (X, Z); null: no test steering.</summary>
     public static Vector2? Hold { get; private set; }
 
+    /// <summary>The held right mouse button forced by "rawright" (null: the real mouse): Look.Frame hands it to CarbineLink.RawRight.</summary>
+    public static bool? ForceRight { get; private set; }
+
     static bool s_jump;
     /// <summary>The next jump counts as pushed without the character walking first ("jumppush": the leap's headless test).</summary>
     public static bool PushOnce;
@@ -152,7 +155,7 @@ public static class TestHook
         }
     }
 
-    /// <summary>The Gun view's test inputs (headless joint run with PZA's Air Combat, 2026-12-04): an aim held until changed or "gun aim off"
+    /// <summary>The Gun view's test inputs (headless joint run with Stobe's Foundry, 2026-12-04): an aim held until changed or "gun aim off"
     /// (gun angles: yaw F169, pitch above the horizon), fire held for N control ticks, one leave.</summary>
     public static (float Yaw, float Pitch)? GunAim;
     static int s_gunFireTicks;
@@ -166,7 +169,7 @@ public static class TestHook
         switch (a[0])
         {
             case "pad": return FakePadCommand(a);
-            case "gun":   // gun | gun aim <yawRad> <pitchRad> | gun aim off | gun fire <ticks> | gun leave: PZA's Air Combat's Gun view without keys
+            case "gun":   // gun | gun aim <yawRad> <pitchRad> | gun aim off | gun fire <ticks> | gun leave: Stobe's Foundry's Gun view without keys
             {
                 string what = a.Length > 1 ? a[1] : "info";
                 if (what == "aim" && a.Length > 2 && a[2] == "off") GunAim = null;
@@ -211,6 +214,14 @@ public static class TestHook
             case "fall": Driver.Settings.Ledges = a.Length > 1 && a[1] == "on" ? "Fall" : "Stop"; return "ledges " + Driver.Settings.Ledges + (LedgePatch.Installed ? "" : " (no patch)");
             case "hold": Hold = Vector2.Normalize(new Vector2(F(1), F(2))); return "hold " + Hold;
             case "release": Hold = null; return "released";
+            // 0.13.0-dev.8 proofs: the right mouse button held (the channel has no mouse buttons): rawright on|off|clear (clear: the real mouse)
+            case "rawright":
+                ForceRight = a.Length > 1 && a[1] == "on" ? true : a.Length > 1 && a[1] == "off" ? false : null;
+                return $"rawright {(ForceRight is { } fr ? fr.ToString() : "mouse")} | {Counters.Prefixed("carbine.")} {Counters.Prefixed("strafe.aim")}";
+            case "carbine": return $"held {CarbineLink.Held} active {CarbineLink.Active} aimhold {CarbineLink.AimHold} ads {CarbineLink.AdsShare:0.00} view {Views.Current} | {Counters.Prefixed("carbine.")}";
+            case "fire": CarbineLink.Clicked(); return "fire asked";
+            case "board": VehicleDrive.BoardOrLeavePressed = true; return "board / leave asked";
+            case "vehicle": return $"role {VehicleDrive.Role} riding {VehicleDrive.Riding} canboard {VehicleDrive.CanBoard} | {Counters.Prefixed("vehicle.")} {Counters.Prefixed("skip.")}";
             case "follow": Driver.Settings.CameraFollows = a.Length > 1 && a[1] == "on"; return "camera follows " + Driver.Settings.CameraFollows;
             case "trace": s_trace = a.Length > 1 && a[1] == "on"; return "trace " + s_trace;
             case "goto":
@@ -380,10 +391,17 @@ public static class TestHook
             case "runview":   // runview clear | asis: the first-person run lift setting (a before / after in one run); the measured speed either way
                 if (a.Length > 1) Driver.Settings.FirstRunView = a[1] == "asis" ? "As is" : "Clear";
                 return $"run view {Driver.Settings.FirstRunView} | speed {Driver.MeasuredSpeed / 10:0.0} m/s | {Counters.Prefixed("view.run_lift")}";
-            case "roofs":   // roofs on | off: every floor drawn in the close views (a before / after picture in one run); the counters either way
-                if (a.Length > 1 && a[1] is "copy" or "allfloors") RoofsIndoors.Mode = a[1] == "copy" ? "Copy" : "AllFloors";
+            case "roofs":   // roofs on | off | copy | allfloors | raw: every floor drawn in the close views (before / after in one run)
+                if (a.Length > 1 && a[1] is "copy" or "allfloors" or "raw")
+                {
+                    RoofsIndoors.Mode = a[1] == "copy" ? "Copy" : "AllFloors";
+                    RoofsIndoors.LitUpper = a[1] != "raw";
+                }
+                else if (a.Length > 2 && a[1] == "under") RoofsIndoors.Undersides = a[2] != "off";   // 0.13.7: the viewed shell drawn from both sides
+                else if (a.Length > 2 && a[1] == "liners") { RoofsIndoors.Liners = a[2] == "raw" ? "Raw" : a[2] == "skip" ? "Skip" : "Push"; if (a.Length > 3) RoofsIndoors.LinerPush = F(3); }   // 0.13.8
+                else if (a.Length > 2 && a[1] == "aside") RoofsIndoors.AsideInside = a[2] != "off";   // 0.13.8: free camera, conversation, Kit shot
                 else if (a.Length > 1) RoofsIndoors.TestOff = a[1] == "off";
-                return $"roofs indoors {(RoofsIndoors.TestOff ? "OFF" : "on")} mode {RoofsIndoors.Mode} | {Counters.Prefixed("roofs.")}";
+                return $"roofs indoors {(RoofsIndoors.TestOff ? "OFF" : "on")} mode {RoofsIndoors.Mode} litUpper {RoofsIndoors.LitUpper} undersides {RoofsIndoors.Undersides} liners {RoofsIndoors.Liners} x{RoofsIndoors.LinerPush} | {Counters.Prefixed("roofs.")}";
             case "fphead":   // fphead on | off: the first-person head hiding (a before / after picture in one run); the counters either way
                 if (a.Length > 1) FirstPersonHead.TestOff = a[1] == "off";
                 return $"first person head hiding {(FirstPersonHead.TestOff ? "OFF" : "on")} | {Counters.Prefixed("fp.")}";
@@ -413,6 +431,104 @@ public static class TestHook
                 return $"flight steer {V(FlightSteer.Value)} boost {FlightBoost}";
             case "flighton":
                 Driver.Settings.Flight = a.Length > 1 && a[1] == "off" ? "Off" : "On"; return "flight " + Driver.Settings.Flight;
+            case "parts":   // parts <text>: loaded building parts whose mesh name holds that text: place, floor, building (one a building)
+            {
+                if (Access.LastHost is not { } ph) return "no host";
+                var found2 = new SortedDictionary<string, string>();
+                var renderer = RoofsIndoors.LastRenderer;
+                if (renderer is null) return "no renderer yet (roofs on, a close view)";
+                var stream = HarmonyLib.AccessTools.Field(renderer.GetType(), "_streamer")!.GetValue(renderer)!;
+                foreach (object zone in (System.Collections.IEnumerable)HarmonyLib.AccessTools.Property(stream.GetType(), "AllZones")!.GetValue(stream)!)
+                    foreach (object inst in (System.Collections.IEnumerable)HarmonyLib.AccessTools.Property(zone.GetType(), "Real")!.GetValue(zone)!)
+                        if ((HarmonyLib.AccessTools.Property(inst.GetType(), "Placed")?.GetValue(inst) ?? HarmonyLib.AccessTools.Field(inst.GetType(), "Placed")!.GetValue(inst)) is global::Meitou.Data.World.PlacedMesh part
+                            && part.MeshPath.Contains(a[1], StringComparison.OrdinalIgnoreCase))
+                            found2[part.PlacementId + Path.GetFileName(part.MeshPath)] = $"{part.Owner.Name} {Path.GetFileName(part.MeshPath)} f{part.Floor} {(part.IsBottomFloor ? "bottom" : "")} at {V(part.Transform.Translation)}";
+                return $"{found2.Count} | " + string.Join(" ; ", found2.Values.Take(80));
+            }
+            case "freecam":   // freecam [x y z yawDeg up]: the free camera at that eye (or the drawn one, looking the same way); again: back to the game's
+                if (session.Camera.IsFree) session.Camera.TakeOver(session.Camera.Current, true);
+                else if (Access.LastHost is { } fh) session.Camera.TakeOver(a.Length > 5
+                    ? session.Camera.Current with { Eye = new Vector3(F(1), F(2), F(3)), EyeResidual = default, Yaw = F(4) * MathF.PI / 180, Forward = new Vector3(0, F(5), 0) }
+                    : session.Camera.Current with { Eye = Access.HostCamera(fh).Eye, EyeResidual = default }, false);
+                return $"free camera {session.Camera.IsFree}";
+            case "put":   // put <x> <y> <z>: the lead on the floor nearest that height
+                if (lead is null) return "no lead";
+                session.World.Commands.Enqueue(new global::Meitou.Simulation.DebugTeleport([lead.Id], new Vector3(F(1), F(2), F(3))) { Tick = session.World.Tick });
+                return "put asked";
+            case "cap": CameraCap.TestOff = a.Length > 1 && a[1] == "off"; return "cap " + (CameraCap.TestOff ? "OFF" : "on");
+            case "eye":   // eye: the drawn camera eye over the lead's feet, after Meitou's own clearance (0.13.8's gate proof)
+            {
+                if (lead is null || Access.LastHost is not { } eh) return "no lead / host";
+                var eye = Access.HostCamera(eh).Eye;
+                return $"view {Views.Current} cap {(CameraCap.TestOff ? "OFF" : "on")} eye over feet {(eye.Y - lead.Position.Y).ToString("0.0", CultureInfo.InvariantCulture)} at {V(lead.Position)} | {Counters.Prefixed("view.cap")} {Counters.Prefixed("view.overhead")}";
+            }
+            case "ground":   // ground: each source of the eye's ground, uncapped, at the feet and under the eye
+            {
+                if (lead is null || Access.LastHost is not { } gh) return "no lead / host";
+                bool gwas = CameraCap.TestOff;
+                CameraCap.TestOff = true;
+                try
+                {
+                    var rig = session.Camera;
+                    var terrainOf = HarmonyLib.AccessTools.Field(rig.GetType(), "_ground")?.GetValue(rig) as Func<float, float, float>;
+                    string At(Vector3 q) => string.Create(CultureInfo.InvariantCulture, $"{V(q)}: terrain {terrainOf?.Invoke(q.X, q.Z):0.0} floors {rig.Floors?.Invoke(q.X, q.Z):0.0} basement {rig.BasementFloors?.Invoke(q.X, q.Z):0.0} feature {rig.Features?.Invoke(q.X, q.Z, lead.Position.Y + 200):0.0}");
+                    return "feet " + At(lead.Position) + " | eye " + At(Access.HostCamera(gh).Eye);
+                }
+                finally { CameraCap.TestOff = gwas; }
+            }
+            case "capscan":   // capscan <radius> <step>: spots near the lead where something over the walker counts as ground for Meitou's eye clearance
+            {
+                if (lead is null || session.World.Walkability is not { } walk) return "no lead / navmesh";
+                bool was = CameraCap.TestOff;
+                CameraCap.TestOff = true;
+                var hits = new List<string>();
+                try
+                {
+                    for (float x = -F(1); x <= F(1); x += F(2))
+                        for (float z = -F(1); z <= F(1); z += F(2))
+                        {
+                            var q = lead.Position + new Vector3(x, 0, z);
+                            float h = walk.GroundHeight(q.X, q.Z, q.Y);
+                            float up = session.Camera.EyeGroundAt(q.X, q.Z, h + 16) - h;
+                            if (MathF.Abs(h - lead.Position.Y) < 40 && up > 20) hits.Add($"{V(q with { Y = h })} +{up:0}");
+                        }
+                }
+                finally { CameraCap.TestOff = was; }
+                return $"{hits.Count} spots: " + string.Join("; ", hits.Take(40));
+            }
+            case "held":   // held | held on|off | held bed | held cage [open] | held playdead | held out: puts the lead there, or says how it is held
+            {
+                if (lead is null) return "no lead";
+                var w = session.World;
+                if (a.Length > 1 && a[1] is "on" or "off") HeldExit.TestOff = a[1] == "off";
+                string did = "";
+                if (!w.Characters.TryResolveNext(lead.Id, out int slot) || w.Characters.Cold(slot) is not { } cold) return "no slot";
+                if (a.Length > 1 && a[1] == "usebed")   // the game's own order: walk to the nearest free bed and lie down
+                {
+                    var bed = w.Fixtures.All.Where(f => f.Kind == global::Meitou.Simulation.Locks.FixtureKind.Bed && f.Occupant.IsNone).MinBy(f => Vector3.DistanceSquared(f.Position, lead.Position));
+                    if (bed is not null) w.Commands.Enqueue(new global::Meitou.Simulation.Locks.UseBedOrder([lead.Id], bed.Id) { Tick = w.Tick });
+                    did = $"use bed {bed?.Id} at {(bed is null ? "-" : V(bed.Position))} | ";
+                }
+                if (a.Length > 1 && a[1] is "bed" or "cage")
+                {
+                    var kind = a[1] == "bed" ? global::Meitou.Simulation.Locks.FixtureKind.Bed : global::Meitou.Simulation.Locks.FixtureKind.Cage;
+                    foreach (var f in w.Fixtures.All.Where(f => f.Kind == kind && f.Occupant.IsNone).OrderBy(f => Vector3.DistanceSquared(f.Position, lead.Position)).Take(20))
+                    {
+                        if (!(a[1] == "bed" ? w.Fixtures.EnterBed(w, lead.Id, f) : w.Fixtures.Imprison(w, lead.Id, f))) continue;
+                        if (a.Length > 2 && f.Lock is { } cageLock) HarmonyLib.AccessTools.Property(cageLock.GetType(), "Locked")?.SetValue(cageLock, false);
+                        did = $"put in {f.Id} locked {f.Lock?.EffectivelyLocked} | ";
+                        break;
+                    }
+                    if (did == "") did = $"no free {a[1]} of {w.Fixtures.All.Count(f => f.Kind == kind)} | ";
+                }
+                if (a.Length > 1 && a[1] == "playdead" && cold.Medical is { } med)
+                {
+                    HarmonyLib.AccessTools.Property(med.GetType(), "KnockoutOver")?.SetValue(med, true);
+                    HarmonyLib.AccessTools.Property(med.GetType(), "PlayingDead")?.SetValue(med, true);
+                    did = $"playing dead {med.PlayingDead} | ";
+                }
+                return $"{did}held {HeldExit.Now} off {HeldExit.TestOff} inSomething {cold.InSomething} down {lead.Down} playingDead {cold.Medical?.PlayingDead} prison {lead.Prison?.Locked.ToString() ?? "-"} at {V(lead.Position)} | {Counters.Prefixed("held.")} {Counters.Prefixed("skip.")}";
+            }
             case "where":
                 return lead is null ? "no lead" : $"lead {lead.Id.Slot}.{lead.Id.Generation} at {V(lead.Position)} down {lead.Down} counters {Counters.Get("ledge.tumble_started")}";
             default: return "unknown";
