@@ -72,6 +72,10 @@ button) to switch it on and off; while it is off, Meitou plays as usual.
 | **N** | First-person view on / off (look all the way round; your character turns with you) |
 | **Mouse** | In a view: turns the camera; a small cross marks the middle, and left / right click act on what it is on (looking past your own character) |
 | **G** | Point at one of your characters and press G: control moves to them |
+| **Shift+Space** | Jump; again in the air, the glider (BETA; the key is a setting) |
+| **Shift+T** | Controlled flight on / off (BETA) |
+| **Shift+Enter** | Get in or out of a vehicle (with deseven's VehicleFramework) |
+| **Shift+F** | The rest of your squad follows you; again: they stop |
 | **Alt** (held) | Frees the mouse pointer |
 | **X** | Meitou's own run speed (walk, jog, run, squad pace) |
 | Q / E, middle mouse, wheel | Turn, tilt and zoom the camera as usual |
@@ -89,16 +93,17 @@ and loot windows free the pointer by themselves.
   open, close, lock a door; your own chest's inventory. Never an attack, a lockpick or a theft: those stay on hold RT. In a window (trade,
   inventory, loot, the map and the other screens) A is the click (the right stick moves the pointer there).
 - **B** (right button): select / inspect; closes a window; cancels a dial.
-- **Y / X:** over-the-shoulder view / first-person view.
+- **Y:** next camera view (normal, over the shoulder, first person). **X:** inventory.
+- **A with nothing under the crosshair:** jump; again in the air, the glider. **Hold A:** controlled flight (BETA).
 - **LB / RB:** previous / next squad member.
   - **Hold LB** for the **screens dial:** map, inventory, character, squads, build, crafting, tech, faction, always in the same places;
-    aim and let go to open, **B** cancels.
+    aim and let go to open, **B** cancels. D-pad left / right turns the page: stances, tasks, weapons, vehicles.
   - **Hold RB** for the **squad dial:** your squad's faces in a circle; aim and let go to take control, **B** cancels. Top: **everyone**. Bottom: **squad
     pace** on / off. Left: **follow me** (your character calls "Follow me!" and the rest of the squad follows you; choose it again and they
     stop). Big squads get pages (D-pad or LB).
   - **Hold LB + RB together** for the **orders dial:** **Stances** (Kenshi's eight orders: hold, block, passive, ranged, jobs, taunt,
-    sneak, chase, each lit when on) and, on its second page (D-pad left / right), **Tasks:** stop, medic, rescue, prospect, put down,
-    clear jobs, rest, select all. A slice that doesn't apply now is dimmed and stays in its place.
+    sneak, chase, each lit when on) and, on its next pages (D-pad left / right), **Tasks:** stop, medic, rescue, prospect, put down,
+    clear jobs, rest, select all; **Weapons:** auto, hip weapon, fists; **Vehicles**. A slice that doesn't apply now is dimmed and stays in its place.
 - **LT / ZL (hold):** highlight; with ZR: loot / steal. **LT + B:** stop.
 - **L3:** sneak. **R3:** camera behind you; hold to look back.
 - **D-pad:** zoom (normal view), game speed. **Menu / +:** pause; hold for the game menu. **View / -:** on / off.
