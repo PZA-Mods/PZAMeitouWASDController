@@ -18,6 +18,7 @@ public static class NetHook
         ctx.RegisterCommand("tumble", Codec.Of<TumbleCommand>(Wire.WriteTumble, Wire.ReadTumble), (w, c) => Owns(w, c, c.Id));
         ctx.RegisterCommand("vehicle_hands", Codec.Of<VehicleHandsCommand>(Wire.WriteVehicleHands, Wire.ReadVehicleHands), (_, _) => true);
         ctx.RegisterCommand("weapon_pick", Codec.Of<WeaponPickCommand>(Wire.WriteWeaponPick, Wire.ReadWeaponPick), (w, c) => Owns(w, c, c.Id));
+        ctx.RegisterCommand("squadpace", Codec.Of<SquadPaceCommand>(Wire.WritePace, Wire.ReadPace), (w, c) => Owns(w, c, c.Id));
         ctx.RegisterCommand("strafe", Codec.Of<StrafeCommand>(Wire.WriteStrafe, Wire.ReadStrafe), (w, c) => Owns(w, c, c.Id));
         ctx.RegisterCommand("turn", Codec.Of<TurnCommand>(Wire.WriteTurn, Wire.ReadTurn), (w, c) => Owns(w, c, c.Id));
         ctx.RegisterCommand("bark", Codec.Of<BarkCommand>(Wire.WriteBark, Wire.ReadBark), (w, c) => c.Text.Length <= Wire.MaxText && Owns(w, c, c.Speaker));

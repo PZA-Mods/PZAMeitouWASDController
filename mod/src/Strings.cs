@@ -62,6 +62,8 @@ public static class Strings
         public const string NpcFallsHint = "On: anyone who falls as a limp body from more than 3 m is hurt, by the same rules as your own falls: NPCs, animals and your squad, thrown, dropped or knocked off a height. Off: only the character you steer over a ledge is hurt. In multiplayer the server's setting counts.";
         public const string FallLimbLossLabel = "Falls can cost a leg";
         public const string FallLimbLossHint = "On: a fall of 15 m or more takes a leg off, yours too, where the game's own Dismemberment setting allows it. Off: falls break legs and can kill, but never take one off.";
+        public const string NpcBurstLabel = "Falling NPCs can explode";
+        public const string NpcBurstHint = "On: an NPC or animal that falls 12 m (40 ft) or more as a limp body, alive or dead, bursts where it lands. It dies, its things drop around it and no body is left. Your own characters never explode. Off: falls only hurt. In multiplayer the server's setting counts.";
         public const string HardLandingsLabel = "Hard landings";
         public const string HardLandingsHint = "How hard a glider or flight landing is depends on how fast you come down and how fast you are moving: a light one bends the knees, a fast one is a few running steps, a hard one goes onto the hands (from about 3.3 m straight down or 9 m/s along the ground). Knock down: the hardest (from about 5 m straight down or 15 m/s along, e.g. a boosted flight) knock your character over, the way a ledge fall does, and they get up. Stay up: those play the hard landing instead. With PZA's Active Ragdoll the body shows each landing too.";
         public const string JumpLabel = "Jump";
@@ -72,7 +74,7 @@ public static class Strings
         public const string FlightLabel = "Controlled Flight";
         public const string FlightHint = "On: press Shift+T or double-tap jump in the air to fly in 3D; steer with W A S D or the stick, RT/LT climb/descend on a pad, Shift or L3 boosts, Shift+T lands or bails out.";
         public const string RunViewLabel = "First-person run view";
-        public const string RunViewHint = "Clear: in first person at a full run (not a jog), looking ahead, the view rises about 9 cm so the swinging hands stay below it; walking, jogging and looking down are unchanged. As is: the view never moves.";
+        public const string RunViewHint = "Clear: in first person at a full run (not a jog), looking ahead, the view rises about 9 cm and your arms swing lower, so your hands stay out of the way; walking, jogging and looking down are unchanged. As is: neither changes.";
         public const string RoofsLabel = "Roofs indoors";
         public const string RoofsHint = "Drawn: in the over-the-shoulder and first-person views, a building you are in keeps its roof and upper floors, so you see the ceiling, not the sky. Hidden: the game's own view, with the floors above you taken away as in the top-down view.";
         public const string FlightPoseLabel = "Flight pose";
@@ -137,6 +139,9 @@ public static class Strings
         ["setting.npc_falls.hint"] = En.NpcFallsHint,
         ["setting.fall_limb_loss.label"] = En.FallLimbLossLabel,
         ["setting.fall_limb_loss.hint"] = En.FallLimbLossHint,
+        ["setting.npc_burst.label"] = En.NpcBurstLabel,
+        ["setting.npc_burst.hint"] = En.NpcBurstHint,
+        ["log.fall_burst"] = "falls: NPC {0} fell {1:0.0} m and burst",
         ["log.fall_hurt"] = "falls: character {0} fell {1:0.0} m: {2} (fastest {3:0.0} m/s)",
         ["win.ledges"] = "At a ledge",
         ["win.ledges_stop"] = "STOP",

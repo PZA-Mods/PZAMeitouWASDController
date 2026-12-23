@@ -178,6 +178,8 @@ public static class Wire
     public static void WriteWeaponPick(BinaryWriter w, WeaponPickCommand c) { Id(w, c.Id); w.Write((byte)c.Pick); }
     public static WeaponPickCommand ReadWeaponPick(BinaryReader r, long tick) => new(Id(r), (WeaponPick)r.ReadByte()) { Tick = tick };
 
+    public static void WritePace(BinaryWriter w, SquadPaceCommand c) { Id(w, c.Id); w.Write(c.On); }
+    public static SquadPaceCommand ReadPace(BinaryReader r, long tick) => new(Id(r), r.ReadBoolean()) { Tick = tick };
     public static void WriteStrafe(BinaryWriter w, StrafeCommand c) { Id(w, c.Id); w.Write(c.On); w.Write(c.Yaw); }
     public static StrafeCommand ReadStrafe(BinaryReader r, long tick) => new(Id(r), r.ReadBoolean(), r.ReadSingle()) { Tick = tick };
 

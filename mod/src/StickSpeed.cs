@@ -210,13 +210,13 @@ public static class StickSpeed
 
     /// <summary>
     /// Calibration trace (play test 2026-11-17: "the walk / jog / run is not calibrated correctly anymore"): the stick's push and the zone in
-    /// the log, at every zone change and twice a second while the stick steers, so the thresholds can be set from the player's own pushes.
+    /// the log, at every zone change and every 5 s (twice a second until 0.15.0) while the stick steers, so the thresholds can be set from the player's own pushes.
     /// </summary>
     static void Trace(float tilt, int was, byte mode)
     {
         long now = Environment.TickCount64;
         int zoneNow = s_machine.ZoneNow;
-        if (zoneNow == was && now - s_traceAt < 500) return;
+        if (zoneNow == was && now - s_traceAt < 5000) return;
 
         s_traceAt = now;
         string zone = zoneNow switch { 0 => "walk", 1 => "jog", _ => "run" };

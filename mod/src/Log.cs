@@ -40,7 +40,7 @@ public static class Counters
         foreach (var (rule, n) in s_counts.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             long before = s_reported.GetValueOrDefault(rule);
-            if (n == before) continue;
+            if (n == before || rule == "pad.search_none") continue;   // no pad plugged in: a line every 5 s for every keyboard player
             sb.Append(sb.Length == 0 ? "" : " ").Append(rule).Append('=').Append(n).Append("(+").Append(n - before).Append(')');
             s_reported[rule] = n;
         }
@@ -50,8 +50,11 @@ public static class Counters
 
 public static class Log
 {
-    /// <summary>Where lines go (ModContext.Log); dropped before Initialize sets it.</summary>
+    /// <summary>Where lines go (LogWriter over ModContext.Log); dropped before Initialize sets it.</summary>
     public static Action<string> Sink = _ => { };
+
+    /// <summary>ModContext.Log itself, for the headless tests' cost reading only (TestHook "logcost").</summary>
+    public static Action<string> Direct = _ => { };
 
     static long s_lastReport = Stopwatch.GetTimestamp();
     static long s_lastException;

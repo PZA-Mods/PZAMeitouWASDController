@@ -249,6 +249,7 @@ public static class Patches
             if (SessionView.Of(__instance) is { } sv && sv.Usable)
             {
                 Driver.OnTick(sv);
+                SquadPaceHost.EndTick(sv);
                 StrafeHost.EndTick(sv);   // a tick that steered nobody on foot lets the strafe go
             }
         }

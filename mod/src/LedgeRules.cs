@@ -179,6 +179,20 @@ public static class LedgeRules
     /// <summary>Whether a fall of <paramref name="height"/> costs a leg when that setting is on (never for a broken reading).</summary>
     public static bool CostsLimb(float height) => float.IsFinite(height) && height >= LimbLossHeight;
 
+    /// <summary>The counted height (world units, DamageHeight) from which an NPC bursts where it lands, with "Falling NPCs can explode" on:
+    /// 10 m counted is a drop of about 12 m (40 ft, the user's pick), the height the setting names. It was a drop of 8 m in 0.15.0 (user 2026-12-23: "26.25
+    /// feet??? That's not high enough"). The count leaves out the slow start and end of a fall, about 2 m (headless run 2026-12-23: drops of
+    /// 6.3 / 7.6 / 9.2 / 18.6 m counted as 4.4 / 5.5 / 7.2 / 16.6 m).</summary>
+    public const float BurstHeight = 100f;
+
+    /// <summary>
+    /// Whether a falling body bursts now: it really fell <see cref="BurstHeight"/> or more (<paramref name="height"/>) and has just hit the
+    /// ground (<paramref name="down"/>: its descent this tick, world units/s; <paramref name="above"/>: how far it is above the ground), or its
+    /// fall is over (<paramref name="ended"/>). Never for a broken reading.
+    /// </summary>
+    public static bool Bursts(float height, float down, float above, bool ended) =>
+        float.IsFinite(height) && height >= BurstHeight && (ended || float.IsFinite(down) && down < FallingSpeed && float.IsFinite(above) && above <= GroundedWithin);
+
     /// <summary>
     /// <paramref name="blunt"/> cut down so the leg keeps <paramref name="flesh"/> above -FleshFloorShare x max HP, when blunt x
     /// <paramref name="perm"/> is taken from it. FallDamage passes the leg's health (flesh minus stun, what Meitou cuts a limb off by) and 1. Never more than asked, never below 0; 0 for broken readings.

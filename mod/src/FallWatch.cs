@@ -7,6 +7,9 @@
 // - It only reads the body: no throw, no nudge, no ragdoll mark. The character TumbleSystem tumbles is left to TumbleSystem (never twice).
 // - A body picked up, put in a bed or cage, gone, dead or moved in one jump (Teleport) ends its fall with no damage.
 // - Only where the world is simulated: a joined game's shadow of a character (CharacterCold.Remote) is never hurt here.
+// - "Falling NPCs can explode" (user 2026-12-23, off by default): an NPC, alive or dead, that drops about 12 m or more (LedgeRules.BurstHeight)
+//   dies and bursts as it lands, by Meitou's own burst (CharacterCold.Burst, Lucky Ren mode's: its things drop round the spot, the body is
+//   gone). Never a player's character. It works with "Fall damage for everyone" off too.
 // Nothing is saved: a save made mid-fall loads with the fall forgotten.
 using System.Numerics;
 using Meitou.Simulation;
@@ -138,7 +141,7 @@ public sealed class FallWatchSystem(PopulationData data, IRagdollState? ragdolls
 
     public void SlowWorld(World world)
     {
-        if (!Driver.Settings.NpcFalls || Admin.IsWorldOff(world) || ragdolls is null)
+        if (!Driver.Settings.NpcFalls && !Driver.Settings.NpcBurst || Admin.IsWorldOff(world) || ragdolls is null)
         {
             _falls.Clear();
             return;
@@ -191,12 +194,23 @@ public sealed class FallWatchSystem(PopulationData data, IRagdollState? ragdolls
             return true;
         }
 
-        var (end, drop) = tracker.Step(dt, now, ragdolls!.WasWhole(fall.Id), TumbleSystem.AboveGround(world, combat, now));
+        float above = TumbleSystem.AboveGround(world, combat, now);
+        var (end, drop) = tracker.Step(dt, now, ragdolls!.WasWhole(fall.Id), above);
+        bool ended = end is TumbleEnd.Rest or TumbleEnd.Timeout;
+        if (Driver.Settings.NpcBurst && !cold.IsPlayer && tracker.AirDrop >= LedgeRules.BurstHeight && (ended || end == TumbleEnd.None))
+        {
+            float fell = LedgeRules.DamageHeight(TumbleSystem.GroundDrop(combat, tracker.StartY, now, MathF.Max(0, tracker.StartY - now.Y)), tracker.AirDrop);
+            if (LedgeRules.Bursts(fell, (from.Y - now.Y) / dt, above, ended))
+            {
+                Burst(cold, fall.Id, fell);
+                return true;
+            }
+        }
         if (tracker.WantsNudge) tracker.Nudged();   // waits, never pushes: these bodies are Meitou's
         if (end == TumbleEnd.None) return false;
 
         Counters.Add("fall.end." + end.ToString().ToLowerInvariant());
-        if (end is not (TumbleEnd.Rest or TumbleEnd.Timeout)) return false;
+        if (!ended || !Driver.Settings.NpcFalls || cold.Medical is { Dead: true }) return false;
         float height = LedgeRules.DamageHeight(TumbleSystem.GroundDrop(combat, tracker.StartY, now, drop), tracker.AirDrop);
         if (height <= LedgeRules.SafeDrop)
         {
@@ -211,9 +225,22 @@ public sealed class FallWatchSystem(PopulationData data, IRagdollState? ragdolls
         return false;   // kept for the cooldown
     }
 
-    /// <summary>A living body this system may hurt: simulated here, free (not carried, no bed or cage), not TumbleSystem's.</summary>
+    /// <summary>Kills an NPC and marks its body to burst: Meitou's body step does the rest on the next tick. Only a dead body is looked at there
+    /// outside Lucky Ren mode, so the death comes first.</summary>
+    static void Burst(CharacterCold cold, CharacterId id, float height)
+    {
+        if (cold.Medical is not { } medical) return;
+        if (!medical.Dead) medical.Kill();
+        cold.Burst = Vector2.Zero;   // no direction: the pieces fly all round
+        Counters.Add("fall.burst");
+        Log.Line(Strings.Format("log.fall_burst", id.Slot, height / 10f));
+    }
+
+    /// <summary>A body this system may act on: simulated here, free (not carried, no bed or cage), not TumbleSystem's; alive, or an NPC's corpse
+    /// while NPCs can burst.</summary>
     static bool Mine(CharacterCold cold, CharacterId id) =>
-        cold.Remote is null && cold.CarriedBy.IsNone && cold.InSomething == default && cold.Medical is { Dead: false } && TumbleSystem.Tumbling != id;
+        cold.Remote is null && cold.CarriedBy.IsNone && cold.InSomething == default && cold.Medical is { } medical
+        && (!medical.Dead || Driver.Settings.NpcBurst && !cold.IsPlayer) && TumbleSystem.Tumbling != id;
 
     public void Hash(ref StateHasher hasher)
     {

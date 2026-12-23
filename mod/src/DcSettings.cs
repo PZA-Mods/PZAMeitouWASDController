@@ -48,6 +48,10 @@ public sealed class DcSettings
     [Setting(Strings.En.FallLimbLossLabel, Hint = Strings.En.FallLimbLossHint)]
     public bool FallLimbLoss { get; set; }
 
+    /// <summary>An NPC that falls 12 m or more bursts where it lands (user 2026-12-23: "toggleable on, off by default ... NPCs only").</summary>
+    [Setting(Strings.En.NpcBurstLabel, Hint = Strings.En.NpcBurstHint)]
+    public bool NpcBurst { get; set; }
+
     /// <summary>The jump (the jump key, JumpKey; the pad's A with nothing under the crosshair; JumpSystem): On, or Off (no key, A gives the safe action
     /// only, the clips never play). User 2026-11-20: "both Jump stuff AND the Ledge thing should be toggleable".</summary>
     /// <summary>Landings by impact speed (0.12.3, Landings.cs): the hardest glider / flight landings (PZA's Motion's Knockdown tier) knock the

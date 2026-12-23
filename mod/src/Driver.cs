@@ -1058,9 +1058,10 @@ public static class Driver
         float groundRefY = CameraCap.Frame(session.Camera, Views.Current, feet, (float)Settings.ShoulderHeight) - Views.FeatureLift;
         // first person at a full run: the eye eases up above the swinging hands (Views.RunLiftShare, 2026-11-30), over about a quarter second
         float runWant = Views.Current == View.First ? Views.RunLiftShare(MeasuredSpeed, -MathF.Sin(pitch), Settings.FirstRunView,
-            lead.RunSpeed == global::Meitou.Simulation.Movement.SpeedMode.Free) : 0;
+            lead.RunSpeed is global::Meitou.Simulation.Movement.SpeedMode.Free or global::Meitou.Simulation.Movement.SpeedMode.Group) : 0;
         s_runLift += (runWant - s_runLift) * MathF.Min(1, dt / 0.25f);
         if (runWant > 0) Counters.Add("view.run_lift");
+        FirstPersonArms.Frame(s_runLift > 0.01f && Views.Current == View.First ? FirstPersonArms.KeyOf(id) : null, s_runLift);   // the swinging arms stay low
         var (target, distance) = Views.Pose(Views.Current, feet, head, camera.Yaw, pitch, Keys.ShoulderSign, carrying,
             (float)Settings.ShoulderHeight, camera.FieldOfView, (x, z) => Access.ShoulderGroundAt(session.Camera, x, z, groundRefY), s_runLift,
             (float)Settings.ShoulderDistance);
@@ -1259,6 +1260,7 @@ public static class Driver
         bool strafeCap = StrafeHost.Tick(session, lead, apiHeld ? Vector2.Zero : s_intent, session.Camera.Strategy.Yaw - s_lookBack,
             !strafeJumping && !apiHeld, MeasuredSpeed);
         StickSpeed.Tick(session, lead, push, strafeCap, s_padSteering);   // walk / jog / run by the stick's push
+        SquadPaceHost.Tick(session, lead, !apiHeld && (s_intent != Vector2.Zero || TestHook.Hold is not null));   // Group speed holds while steering
         if (session.Local is { } probeWs) SpeedProbe.Tick(probeWs, lead, s_intent != Vector2.Zero, s_lastGoal);   // what decides the speed (2026-12-05: "the HUD option doesnt change my speed")
 
         if (TestHook.Hold is not null) s_intent = new Vector2(0, 1);   // the headless test's held W (TestHook)
@@ -1325,6 +1327,7 @@ public static class Driver
         FlightVisual.Reset();
         StickSpeed.Forget();
         StrafeHost.Forget();
+        SquadPaceHost.Forget();
         SpeedProbe.Forget();
         AirCombatLink.Off(); CarbineLink.Off();
         VehicleDrive.NewWorld();

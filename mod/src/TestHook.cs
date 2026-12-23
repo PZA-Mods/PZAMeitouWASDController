@@ -255,13 +255,25 @@ public static class TestHook
                 var pid = new CharacterId(int.Parse(a[1], CultureInfo.InvariantCulture), int.Parse(a[2], CultureInfo.InvariantCulture));
                 session.World.Commands.Enqueue(new TestPlaceCommand(pid, new Vector3(F(3), F(4), F(5)), F(6)) { Tick = session.World.Tick });
                 return "place asked for " + pid;
-            case "falls":   // falls [npc on|off] [limb on|off]: the two settings, the counters
+            case "falls":   // falls [npc on|off] [limb on|off] [burst on|off]: the settings, the counters
                 for (int i = 1; i + 1 < a.Length; i += 2)
                 {
                     if (a[i] == "npc") Driver.Settings.NpcFalls = a[i + 1] == "on";
                     if (a[i] == "limb") Driver.Settings.FallLimbLoss = a[i + 1] == "on";
+                    if (a[i] == "burst") Driver.Settings.NpcBurst = a[i + 1] == "on";
                 }
-                return $"falls npc {Driver.Settings.NpcFalls} limb {Driver.Settings.FallLimbLoss} | {Counters.Prefixed("fall.")} | {Counters.Prefixed("ledge.")}";
+                return $"falls npc {Driver.Settings.NpcFalls} limb {Driver.Settings.FallLimbLoss} burst {Driver.Settings.NpcBurst} | {Counters.Prefixed("fall.")} | {Counters.Prefixed("ledge.")}";
+            case "logcost":   // logcost <n>: what n lines cost the thread that says them, straight to Meitou and through LogWriter
+            {
+                int n = int.Parse(a[1], CultureInfo.InvariantCulture);
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int i = 0; i < n; i++) Log.Direct($"logcost direct {i}");
+                double direct = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int i = 0; i < n; i++) Log.Line($"logcost queued {i}");
+                double queued = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                return string.Create(CultureInfo.InvariantCulture, $"logcost {n} lines: direct {direct:0.00} ms, queued {queued:0.000} ms");
+            }
             case "body":    // body <slot> <generation>: where it is and every part's flesh, stun and state
             {
                 var bid = new CharacterId(int.Parse(a[1], CultureInfo.InvariantCulture), int.Parse(a[2], CultureInfo.InvariantCulture));
@@ -396,6 +408,17 @@ public static class TestHook
                 return "view " + Views.Current;
             case "jumpinfo":
                 return lead is null ? "no lead" : $"lead at {V(lead.Position)} yaw {lead.Yaw.ToString("0.00", CultureInfo.InvariantCulture)} jumping {JumpSystem.PlayingClip(session.World, lead.Id, session.World.Tick)?.ToString() ?? "-"} speed {Driver.MeasuredSpeed / 10:0.0} m/s mode {lead.RunSpeed} combat [{(JumpSystem.CombatOf(session.World) is { } cs ? $"own {cs.Playing(lead.Id, session.World.Tick) is not null} pose {cs.RangedPoseOf(lead.Id, session.World.Tick, session.World.TickSeconds)?.Pose.ToString() ?? "-"} stumble {cs.StateOf(lead.Id).StumbleClip} stun {cs.StateOf(lead.Id).StunUntil}" : "-")}] over {JumpOverPatch.Fired} stale {StaleStumblePatch.Fired} registered {JumpSystem.Registered} | {Counters.Prefixed("jump.")} | {Counters.Prefixed("leap.")}";
+            case "squadpace":   // squadpace on|off|who: every character of the player's to Group speed, or to full run (what X does for a selection)
+                var mine = session.CurrentSnapshot?.Characters.Where(c => c.IsPlayer).ToList() ?? [];
+                if (lead is null) return "no lead";
+                if (a.Length > 1 && a[1] != "who") SquadPaceHost.TestOff = a[1] == "before";
+                if (a.Length > 1 && a[1] != "who")
+                {
+                    byte to = a[1] is "on" or "before" ? global::Meitou.Simulation.Movement.SpeedMode.Group : global::Meitou.Simulation.Movement.SpeedMode.Free;
+                    session.World.Commands.Enqueue(new global::Meitou.Simulation.Player.RunSpeedCommand([lead.Id, .. mine.Where(c => c.Id != lead.Id).Select(c => c.Id)], StickSpeed.Step(lead.RunSpeed, to)) { Tick = session.World.Tick });
+                }
+                return $"speed {Driver.MeasuredSpeed / 10:0.0} m/s | " + string.Join(" ; ", mine.Select(c => session.World.Characters.TryResolveNext(c.Id, out int ps)
+                    ? $"{c.Id} mode {c.RunSpeed} top {session.World.Characters.Next[ps].MaxSpeed / 10:0.0} cap {session.World.Characters.Cold(ps)?.SpeedCaps.Lowest / 10:0.0}" : "?")) + " | " + Counters.Prefixed("pace.");
             case "pace":   // pace walk | jog | run: the steered character's speed mode (the stride jumps' test)
                 if (lead is null) return "no lead";
                 byte want = (a.Length > 1 ? a[1] : "") switch { "walk" => global::Meitou.Simulation.Movement.SpeedMode.Walk, "jog" => global::Meitou.Simulation.Movement.SpeedMode.Run, _ => global::Meitou.Simulation.Movement.SpeedMode.Free };
@@ -419,8 +442,9 @@ public static class TestHook
             case "glider":   // glider on|off: the setting
                 Driver.Settings.Glider = a.Length > 1 && a[1] == "off" ? "Off" : "On"; return "glider " + Driver.Settings.Glider;
             case "runview":   // runview clear | asis: the first-person run lift setting (a before / after in one run); the measured speed either way
+                if (a.Length > 1) FirstPersonArms.TestOff = a[1] == "liftonly";   // liftonly: 0.15.1's view, the lift without the arms
                 if (a.Length > 1) Driver.Settings.FirstRunView = a[1] == "asis" ? "As is" : "Clear";
-                return $"run view {Driver.Settings.FirstRunView} | speed {Driver.MeasuredSpeed / 10:0.0} m/s | {Counters.Prefixed("view.run_lift")}";
+                return $"run view {Driver.Settings.FirstRunView} | speed {Driver.MeasuredSpeed / 10:0.0} m/s | {Counters.Prefixed("view.run_lift")} arms lowered {Interlocked.Read(ref FirstPersonArms.Fired)}";
             case "roofs":   // roofs on | off | copy | allfloors | raw: every floor drawn in the close views (before / after in one run)
                 if (a.Length > 1 && a[1] is "copy" or "allfloors" or "raw")
                 {

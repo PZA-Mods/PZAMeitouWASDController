@@ -11,7 +11,8 @@ public sealed class WasdControlMod : IMod
 {
     public void Initialize(ModContext context)
     {
-        Log.Sink = context.Log;
+        Log.Sink = LogWriter.To(context.Log);   // never on the game's own threads
+        Log.Direct = context.Log;
         foreach (var line in Strings.InitLanguage(context.Folder, global::Meitou.Localisation.Loc.Language?.Code ?? "en")) Log.Line("WASD Control: " + line);
         Driver.Group = context.AddSettings(Driver.Settings);   // saved values are applied before this returns
         // Meitou keeps a value only when the Settings page changes it (before 0.22.2): the window's places, its Keys tab and every other value
@@ -28,6 +29,7 @@ public sealed class WasdControlMod : IMod
         // 0.13.0: the dials on Meitou's native interface (squad faces are Meitou's own live portraits); without it the old overlay drawing stays
         try { context.AddUi(new DialsUi(context.Folder)); Log.Line("WASD Control: the dials draw on Meitou's native interface (live portraits)."); }
         catch (Exception e) { Log.Exception("native dials", e); }
+        Log.Line("WASD Control: " + FirstPersonArms.Register(context));
         // The first-person neck limit: the body turns on the spot past 90 degrees (NeckSystem).
         context.AddSystem("neck", _ => new NeckSystem(), SystemAnchor.AfterPart(StandardParts.Movement));
         // Falling off ledges (0.10.2): after the animation part, which holds Meitou's ragdolls, so the tracker reads where the body landed.
@@ -50,6 +52,7 @@ public sealed class WasdControlMod : IMod
         // Strafe (2026-12-06): the facing held on the camera and the combat footwork out of a fight; optional, logged
         Log.Line(StrafePatch.Apply(context.Harmony));
         context.AddSystem("strafe", _ => new StrafeSystem(), SystemAnchor.AfterPart(StandardParts.Movement));
+        context.AddSystem("squadpace", _ => new SquadPaceSystem(), SystemAnchor.AfterPart(StandardParts.Movement));   // Group speed while steering (2026-12-23)
         Log.Line(RoofsIndoors.Apply(context.Harmony));   // roofs drawn indoors in the close views (2026-11-29)
         // manual weapon switching (2026-11-20): the choice per character and the patch on Fighter.Weapon
         Log.Line(WeaponChoiceSystem.Apply(context.Harmony));
