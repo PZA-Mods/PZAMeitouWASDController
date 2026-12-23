@@ -356,7 +356,17 @@ public static class LedgePatch
 
         try
         {
-            h.Patch(m, postfix: new HarmonyMethod(AccessTools.Method(typeof(LedgePatch), nameof(WantedPostfix))));
+            var post = new HarmonyMethod(AccessTools.Method(typeof(LedgePatch), nameof(WantedPostfix)));
+            h.Patch(m, postfix: post);
+            // Meitou 0.46.0 split the rule: IsRagdoll (Character::isRagdoll, what the rest of the simulation asks) reads WantedBody, not
+            // Wanted, so a tumbler marked only through Wanted flopped but was not "ragdolled" to the game (check 2026-12-23 on 0.46.2:
+            // "marked False, postfix counted 0"). The same postfix on WantedBody; older Meitou has no WantedBody and keeps the one on Wanted.
+            var body = AccessTools.Method(typeof(RagdollSystem), "WantedBody", [typeof(CharacterCold)]);
+            if (body is { IsStatic: true } && body.ReturnType == typeof(RagdollPart))
+            {
+                h.Patch(body, postfix: post);
+                Counters.Add("ledge.patch_body");
+            }
             Installed = true;
             return Strings.Get("log.ledge_patch_on");
         }
