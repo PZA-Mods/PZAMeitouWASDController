@@ -128,7 +128,7 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
 
         bool whole = _ragdolls?.WasWhole(_id) ?? false;
         var at = table.Next[slot].Position;
-        var result = _tracker.Step(world.TickSeconds, at, whole, AboveGround(world, at));
+        var result = _tracker.Step(world.TickSeconds, at, whole, AboveGround(world, _combat, at));
         if (_tracker.WantsNudge)
         {
             // still in the air: a small throw; Meitou rebuilds a frozen ragdoll for it and starts its freeze clock over (RagdollSystem.Launch)
@@ -136,9 +136,9 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
             cold.Launch = new Vector3(out2.X * LedgeRules.NudgeOut, -LedgeRules.NudgeDown, out2.Y * LedgeRules.NudgeOut);
             _tracker.Nudged();
             Counters.Add("ledge.nudge");
-            Log.Line(Strings.Format("log.ledge_nudge", _tracker.Nudges, AboveGround(world, at) / 10f));
+            Log.Line(Strings.Format("log.ledge_nudge", _tracker.Nudges, AboveGround(world, _combat, at) / 10f));
         }
-        if (result.End is TumbleEnd.Rest or TumbleEnd.Timeout) result.Drop = GroundDrop(at, result.Drop);
+        if (result.End is TumbleEnd.Rest or TumbleEnd.Timeout) result.Drop = GroundDrop(_combat, _tracker.StartY, at, result.Drop);
         if (result.End != TumbleEnd.None) Finish(world, cold, slot, result);
     }
 
@@ -235,23 +235,23 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
     /// IRagdollEnvironment.GroundHeight), not the body's root, which lies about half a metre up (headless run 2026-11-18: 3.9 m read from the
     /// root, 4.4 m feet to feet). The tracker's own drop when there is no environment or the reading is broken or above the root.
     /// </summary>
-    float GroundDrop(Vector3 rest, float rootDrop)
+    internal static float GroundDrop(global::Meitou.Simulation.Combat.CombatSystem? combat, float startY, Vector3 rest, float rootDrop)
     {
-        if (_combat?.Buildings is not { } env) return rootDrop;
+        if (combat?.Buildings is not { } env) return rootDrop;
         float ground = env.GroundHeight(rest.X, rest.Z, rest.Y);
         if (!float.IsFinite(ground) || ground > rest.Y + 1) return rootDrop;
         Counters.Add("ledge.drop_from_ground");
-        return MathF.Max(0, _tracker.StartY - ground);
+        return MathF.Max(0, startY - ground);
     }
 
     /// <summary>How far the body's root is above Meitou's ragdoll ground under it (0 when there is no reading).</summary>
     /// <summary>How far the body's root is above the highest ground under it: Meitou's ragdoll ground or the walkable floor near the body
     /// (IWalkability.GroundHeight with the body's height: building floors too; play test 2026-11-20, a watchtower: the body lay on a floor
     /// "22.9 m above the ground" and was nudged three times). 0 when there is no reading.</summary>
-    float AboveGround(World world, Vector3 at)
+    internal static float AboveGround(World world, global::Meitou.Simulation.Combat.CombatSystem? combat, Vector3 at)
     {
         float ground = float.NegativeInfinity;
-        if (_combat?.Buildings is { } env && env.GroundHeight(at.X, at.Z, at.Y) is var g && float.IsFinite(g) && g <= at.Y + 1) ground = g;
+        if (combat?.Buildings is { } env && env.GroundHeight(at.X, at.Z, at.Y) is var g && float.IsFinite(g) && g <= at.Y + 1) ground = g;
         float walk = world.Walkability.GroundHeight(at.X, at.Z, at.Y);
         if (float.IsFinite(walk) && walk <= at.Y + 1) ground = MathF.Max(ground, walk);
         return float.IsFinite(ground) ? MathF.Max(0, at.Y - ground) : 0;
@@ -275,54 +275,9 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
         Log.Line(Strings.Format("log.ledge_end", result.End, result.Drop / 10f, hurt, _tracker.MaxDownSpeed / 10f, height / 10f));
     }
 
-    /// <summary>The fall's blunt damage on each leg (LedgeRules.LegBlunt, capped per leg by CapForLeg); a summary for the log.</summary>
-    string Hurt(World world, CharacterCold cold, int slot, float drop)
-    {
-        float blunt = LedgeRules.LegBlunt(drop), torso = LedgeRules.TorsoBlunt(drop), head = LedgeRules.HeadBlunt(drop);
-        if (blunt <= 0)
-        {
-            Counters.Add("ledge.safe_drop");
-            return "none";
-        }
-
-        if (cold.Medical is not { Dead: false } medical || cold.Race is not { } race) return "no_body";
-        var ctx = new MedicalContext(_data.Bodies.Constants, _data.Bodies.Options, race)
-        {
-            Toughness = cold.Stats?.ScaledToughness ?? 0,
-            Strength = cold.Stats?.Strength ?? 50,
-            HasStats = cold.Stats is not null,
-            Seed = world.Seed,
-            CharacterKey = Rng.Key(world.Characters.IdOf(slot)),
-        };
-
-        float perm = _data.Bodies.Constants.BluntPermanentOrganDamage;
-        var events = new List<MedicalEvent>();
-        var parts = new List<string>();
-        for (int i = 0; i < medical.Parts.Count && !medical.Dead; i++)
-        {
-            var p = medical.Parts[i];
-            float b;
-            if (p.IsLeg)
-            {
-                b = LedgeRules.CapForLeg(blunt, p.Flesh, p.MaxHp, perm);   // a leg breaks, never comes off
-                if (b < blunt) Counters.Add("ledge.leg_capped");
-            }
-            // the torso and the head (2026-11-20): no cap, a high enough fall kills as any blow to a vital part does
-            else if (p.Template.Type == global::Meitou.Data.Gameplay.Bodies.BodyPartType.Torso) b = torso;
-            else if (p.Template.Type == global::Meitou.Data.Gameplay.Bodies.BodyPartType.Head) b = head;
-            else continue;
-            if (b <= 0) continue;
-
-            medical.ApplyHit(i, new HitDamage(0, b, 0), ctx, events);
-            parts.Add($"{p.Template.StringId} {b:0}");
-        }
-        if (medical.Dead) Counters.Add("ledge.fall_death");
-
-        Counters.Add("ledge.legs_hurt");
-        foreach (var e in events) Counters.Add("ledge.event." + e.Kind.ToString().ToLowerInvariant());
-        string ev = events.Count == 0 ? "" : " (" + string.Join(", ", events.Select(e => e.Kind)) + ")";
-        return string.Join("; ", parts) + ev;
-    }
+    /// <summary>The fall's damage (FallDamage: the one rule, shared with FallWatchSystem); a summary for the log.</summary>
+    string Hurt(World world, CharacterCold cold, int slot, float height) =>
+        FallDamage.Apply(world, _data, cold, slot, height, Driver.Settings.FallLimbLoss);
 
     void Clear()
     {

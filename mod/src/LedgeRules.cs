@@ -172,9 +172,16 @@ public static class LedgeRules
         return MathF.Min(BluntCap, (drop - SafeDrop) * BluntPerUnit);
     }
 
+    /// <summary>The height (world units) from which a fall costs a leg with the setting "Falls can cost a leg" on: 15 m, past where the legs'
+    /// damage reaches its cap (14 m).</summary>
+    public const float LimbLossHeight = 150f;
+
+    /// <summary>Whether a fall of <paramref name="height"/> costs a leg when that setting is on (never for a broken reading).</summary>
+    public static bool CostsLimb(float height) => float.IsFinite(height) && height >= LimbLossHeight;
+
     /// <summary>
-    /// <paramref name="blunt"/> cut down so the leg keeps flesh above -FleshFloorShare x max HP. Meitou takes blunt x perm from the flesh
-    /// (<paramref name="perm"/>: the constant "blunt permanent organ damage"). Never more than asked, never below 0; 0 for broken readings.
+    /// <paramref name="blunt"/> cut down so the leg keeps <paramref name="flesh"/> above -FleshFloorShare x max HP, when blunt x
+    /// <paramref name="perm"/> is taken from it. FallDamage passes the leg's health (flesh minus stun, what Meitou cuts a limb off by) and 1. Never more than asked, never below 0; 0 for broken readings.
     /// </summary>
     public static float CapForLeg(float blunt, float flesh, float maxHp, float perm)
     {

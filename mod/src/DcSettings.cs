@@ -39,6 +39,15 @@ public sealed class DcSettings
     [Setting(Strings.En.LedgesLabel, Hint = Strings.En.LedgesHint, Options = ["Stop", "Fall"])]
     public string Ledges { get; set; } = "Stop";
 
+    /// <summary>Fall damage for every other limp body (FallWatchSystem; user 2026-12-23): thrown, dropped or knocked off, the same rules as a
+    /// steered fall. On by default. In multiplayer the server's setting counts.</summary>
+    [Setting(Strings.En.NpcFallsLabel, Hint = Strings.En.NpcFallsHint)]
+    public bool NpcFalls { get; set; } = true;
+
+    /// <summary>A fall of 15 m or more takes a leg off (the user's pick, 2026-12-23: a setting, off by default), the steered character's too.</summary>
+    [Setting(Strings.En.FallLimbLossLabel, Hint = Strings.En.FallLimbLossHint)]
+    public bool FallLimbLoss { get; set; }
+
     /// <summary>The jump (the jump key, JumpKey; the pad's A with nothing under the crosshair; JumpSystem): On, or Off (no key, A gives the safe action
     /// only, the clips never play). User 2026-11-20: "both Jump stuff AND the Ledge thing should be toggleable".</summary>
     /// <summary>Landings by impact speed (0.12.3, Landings.cs): the hardest glider / flight landings (PZA's Motion's Knockdown tier) knock the

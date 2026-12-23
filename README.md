@@ -1,6 +1,6 @@
-# PZA's WASD & Controller Support for Meitou (beta 0.13.9)
+# PZA's WASD & Controller Support for Meitou (beta 0.14.0)
 
-**Version 0.13.9 (beta, 2026-12-23). Needs Meitou 0.33.0 or newer;** checked on 0.33.0 through 0.44.0 and 0.46.2. 0.13.9 fixes ledge falls (Ledges: Fall) on Meitou 0.46; not yet tried in a real game.
+**Version 0.14.0 (beta, 2026-12-23). Needs Meitou 0.33.0 or newer;** checked on 0.33.0 through 0.44.0 and 0.46.2. 0.14.0 adds fall damage for everyone who falls as a limp body from more than 3 m (Settings > Mods, on by default) and an option for high falls to cost a leg (off by default); checked in test runs, not in long play yet.
 
 - **Beds, cages and playing dead:** you can get out with WASD on. Let go of the keys or stick, then hold a direction. A locked cage tells you to right-click for the menu (Pick Lock).
 - **Gates:** the camera no longer jumps up when you walk under one, in third or first person. The same goes for houses dug into a hillside in third person.
@@ -122,11 +122,11 @@ CONTROL (on / off, camera view, look speed, invert, shoulder side, time under a 
 on **Settings > Mods** under the mod's row.
 
 ## Requires
-**Meitou 0.33.0 or newer** (0.13.9 checked on 0.33.0 through 0.44.0 and 0.46.2). **Linux and Steam Deck:** not tested; reports are welcome.
+**Meitou 0.33.0 or newer** (0.14.0 checked on 0.33.0 through 0.44.0 and 0.46.2). **Linux and Steam Deck:** not tested; reports are welcome.
 
 ## Install
 - **Workshop:** subscribe, then tick **PZAWASDControlMeitou** in Meitou's mod list.
-- **By hand (GitHub):** unpack `PZAWASDControl.Meitou-0.13.9-beta.zip` into Kenshi's folder (`Kenshi\mods\PZAWASDControl\`), then tick
+- **By hand (GitHub):** unpack `PZAWASDControl.Meitou-0.14.0-beta.zip` into Kenshi's folder (`Kenshi\mods\PZAWASDControl\`), then tick
   **PZAWASDControl** in Meitou's mod list.
 - No items or world data; load order doesn't matter. Safe to remove at any time.
 

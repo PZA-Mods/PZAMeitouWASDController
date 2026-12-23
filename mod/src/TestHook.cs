@@ -247,6 +247,36 @@ public static class TestHook
                 var id = new CharacterId(int.Parse(a[1], CultureInfo.InvariantCulture), int.Parse(a[2], CultureInfo.InvariantCulture));
                 session.World.Commands.Enqueue(new TumbleCommand(id, LedgeRules.Push(new Vector2(1, 0))) { Tick = session.World.Tick });
                 return "tumble asked for " + id.Slot + "." + id.Generation;
+            case "throw":   // throw <slot> <generation> <up m/s>: knocked out and thrown up, to fall (FallWatchSystem)
+                var tid = new CharacterId(int.Parse(a[1], CultureInfo.InvariantCulture), int.Parse(a[2], CultureInfo.InvariantCulture));
+                session.World.Commands.Enqueue(new TestThrowCommand(tid, F(3) * 10) { Tick = session.World.Tick });
+                return "throw asked for " + tid;
+            case "place":   // place <slot> <generation> <x> <y> <z> <yaw>: puts someone there (a roof's edge)
+                var pid = new CharacterId(int.Parse(a[1], CultureInfo.InvariantCulture), int.Parse(a[2], CultureInfo.InvariantCulture));
+                session.World.Commands.Enqueue(new TestPlaceCommand(pid, new Vector3(F(3), F(4), F(5)), F(6)) { Tick = session.World.Tick });
+                return "place asked for " + pid;
+            case "falls":   // falls [npc on|off] [limb on|off]: the two settings, the counters
+                for (int i = 1; i + 1 < a.Length; i += 2)
+                {
+                    if (a[i] == "npc") Driver.Settings.NpcFalls = a[i + 1] == "on";
+                    if (a[i] == "limb") Driver.Settings.FallLimbLoss = a[i + 1] == "on";
+                }
+                return $"falls npc {Driver.Settings.NpcFalls} limb {Driver.Settings.FallLimbLoss} | {Counters.Prefixed("fall.")} | {Counters.Prefixed("ledge.")}";
+            case "body":    // body <slot> <generation>: where it is and every part's flesh, stun and state
+            {
+                var bid = new CharacterId(int.Parse(a[1], CultureInfo.InvariantCulture), int.Parse(a[2], CultureInfo.InvariantCulture));
+                var bt = session.World.Characters;
+                if (!bt.TryResolveNext(bid, out int bs) || bt.Cold(bs) is not { Medical: { } bm } bc) return "gone";
+                return $"body {bid} player {bc.IsPlayer} at {V(bt.Next[bs].Position)} dead {bm.Dead} down {bm.Incapacitated} carried {!bc.CarriedBy.IsNone} carrying {!bc.Carrying.IsNone} | "
+                    + string.Join(", ", bm.Parts.Select(p => string.Create(CultureInfo.InvariantCulture, $"{p.Template.StringId} {p.Flesh:0}-{p.Stun:0}/{p.MaxHp:0} {p.Limb}")));
+            }
+            case "near":    // near [count]: the nearest living characters that are not the player's
+            {
+                if (lead is null) return "no lead";
+                return string.Join(" ; ", session.CurrentSnapshot.Characters.Where(c => !c.IsPlayer && c.Body is not { Dead: true })
+                    .OrderBy(c => Vector3.Distance(c.Position, lead.Position)).Take(a.Length > 1 ? int.Parse(a[1], CultureInfo.InvariantCulture) : 5)
+                    .Select(c => $"{c.Id.Slot} {c.Id.Generation} {Vector3.Distance(c.Position, lead.Position) / 10:0} m"));
+            }
             case "probe":
                 if (lead is null || Driver.Player is null) return "no lead";
                 var surf = Access.SurfaceBelow(Driver.Player);

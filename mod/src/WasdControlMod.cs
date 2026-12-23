@@ -35,6 +35,10 @@ public sealed class WasdControlMod : IMod
         context.AddSystem("ledge", b => new TumbleSystem(b.Data, b.Find<global::Meitou.Simulation.Ragdolls.RagdollSystem>(),
             b.Find<global::Meitou.Simulation.Combat.CombatSystem>()),
             SystemAnchor.AfterPart(StandardParts.Animation));
+        // Fall damage for every other limp body (2026-12-23), on the same rules: after the tumbles, so theirs are known
+        context.AddSystem("falls", b => new FallWatchSystem(b.Data, b.Find<global::Meitou.Simulation.Ragdolls.RagdollSystem>(),
+            b.Find<global::Meitou.Simulation.Combat.CombatSystem>()),
+            SystemAnchor.AfterPart(StandardParts.Animation));
 
         // The jump (0.11.0): the combat-move source (Meitou 0.21.0+) and the system that starts and ends each jump.
         if (JumpSystem.Register(context))
