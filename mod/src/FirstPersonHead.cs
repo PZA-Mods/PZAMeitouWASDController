@@ -8,6 +8,10 @@
 // never changed: only this character's draw, only while first person is on, never during a Director's Kit shot or in Photo Mode.
 // Patches (found by reflection, optional, logged): CharacterRenderer.HiddenFlags (Meitou 0.20.1+) and CharacterRenderer.ShowsNow (0.22+; without
 // it a rigid hat stays drawn on older builds).
+// Meitou 0.47 copies what the drawing reads of each part into CharacterAsset.Rows (PartRow) once a look is built; HiddenFlags runs only then and
+// ShowsNow no longer gets the part. There nothing on the drawing path is patched: the look's rows are marked (Hidden |= Headless on the body and
+// skinned gear, Traits |= Severed on what hangs on a head bone: Meitou's own marks for a headless body) and unmarked again, from a prefix on
+// CharacterRenderer.Update, which runs once a frame before any part is placed (HeadRows).
 using System.Collections;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -69,12 +73,26 @@ public static class FirstPersonHead
             s_drawKey = PZA.MeitouUi.PzaHostShape.Find(hostType, "DrawKey", [typeof(global::Meitou.Simulation.CharacterId)], out s_drawKeyVia);
 
         var parts = new List<string>();
+        if (HeadRows.Bind(AccessTools.TypeByName("Meitou.Game.Rendering.Characters.CharacterAsset"), part) is { } rowsMissing)
+        {
+            // Rows is there but not as this code knows it: patch nothing (the older hooks take other arguments there), the head stays drawn
+            if (rowsMissing.Length > 0) return "first person head: OFF (CharacterAsset.Rows is not as expected: " + rowsMissing + "): the head stays drawn";
+        }
+        else
+        {
+            if (s_getShared is null || s_getIsBody is null || s_getOnHead is null || s_states is null || s_stateAsset is null
+                || AccessTools.Method(renderer, "Update", [typeof(System.Numerics.Vector3)]) is not { } update)
+                return "first person head: OFF (CharacterRenderer.Update / AssetPart members not found): the head stays drawn";
+            harmony.Patch(update, prefix: new HarmonyMethod(typeof(FirstPersonHead), nameof(UpdatePrefix)));
+            return "first person head: hides skinned head and gear + hats and helmets on a head bone (CharacterAsset.Rows, Meitou 0.47+)";
+        }
         if (AccessTools.Method(renderer, "HiddenFlags") is { } flags && s_getShared is not null && s_getIsBody is not null)
         {
             harmony.Patch(flags, postfix: new HarmonyMethod(typeof(FirstPersonHead), nameof(FlagsPostfix)));
             parts.Add("skinned head and gear (HiddenFlags)");
         }
-        if (AccessTools.Method(renderer, "ShowsNow") is { } shows && s_getOnHead is not null && live is not null && fLiveAsset is not null)
+        // (the first argument's type is checked: another one would be boxed for every part drawn and fail the cast, which 0.47 did, 2026-12-24)
+        if (AccessTools.Method(renderer, "ShowsNow") is { } shows && shows.GetParameters() is { Length: 2 } sp && sp[0].ParameterType == part && s_getOnHead is not null && live is not null && fLiveAsset is not null)
         {
             var holder = typeof(ShowsHook<>).MakeGenericType(live);
             holder.GetMethod("Init")!.Invoke(null, [fLiveAsset]);
@@ -84,6 +102,80 @@ public static class FirstPersonHead
         return parts.Count == 0 || s_states is null || s_stateAsset is null
             ? "first person head: OFF (the renderer's members not found): the head stays drawn"
             : "first person head: hides " + string.Join(" + ", parts);
+    }
+
+    /// <summary>CharacterRenderer.Update prefix (Meitou 0.47+): the marks follow the look hidden now, its age checked, before parts are placed.</summary>
+    static void UpdatePrefix()
+    {
+        try { HeadRows.Sync(Hidden); }
+        catch (Exception e)
+        {
+            s_asset = null;
+            Log.Exception("first person head rows", e);
+        }
+    }
+
+    /// <summary>Meitou 0.47+: the marks on one look's rows (CharacterAsset.Rows, PartRow[]). Reflection only when the look hidden changes.</summary>
+    internal static class HeadRows
+    {
+        static FieldInfo? s_rows, s_part, s_hidden, s_traits;
+        static uint s_severed;
+        static object? s_on;                  // the look marked now
+        static Array? s_marked;               // its rows as marked: a look sealed again gets new ones
+        static readonly List<(int Row, uint Hidden, uint Traits)> s_added = [];   // only the bits this mod set, to take the same ones off again
+
+        /// <summary>Null: ready. "": this Meitou has no Rows (before 0.47). Else what is not as expected.</summary>
+        internal static string? Bind(Type? asset, Type part)
+        {
+            const BindingFlags f = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            s_rows = asset?.GetField("Rows", f);
+            if (s_rows is null) return AccessTools.TypeByName("Meitou.Game.Rendering.Characters.PartRow") is null ? "" : "CharacterAsset.Rows";
+            var row = s_rows.FieldType.GetElementType();
+            s_part = row?.GetField("Part", f);
+            s_hidden = row?.GetField("Hidden", f);
+            s_traits = row?.GetField("Traits", f);
+            if (s_part?.FieldType != part) return "PartRow.Part";
+            if (s_hidden?.FieldType != typeof(uint)) return "PartRow.Hidden";
+            if (s_traits is null || !s_traits.FieldType.IsEnum || Enum.GetUnderlyingType(s_traits.FieldType) != typeof(uint)) return "PartRow.Traits";
+            if (!Enum.TryParse(s_traits.FieldType, "Severed", out object? severed)) return "PartTraits.Severed";
+            s_severed = Convert.ToUInt32(severed);
+            return null;
+        }
+
+        /// <summary>Marks <paramref name="asset"/>'s rows (null: none) and unmarks the ones marked before.</summary>
+        internal static void Sync(object? asset)
+        {
+            if (asset is null && s_on is null) return;
+            var rows = asset is null ? null : s_rows!.GetValue(asset) as Array;
+            if (ReferenceEquals(asset, s_on) && ReferenceEquals(rows, s_marked)) return;
+
+            if (s_marked is { } old)
+                foreach (var (i, hidden, traits) in s_added) Change(old, i, hidden, traits, on: false);
+            s_added.Clear();
+            (s_on, s_marked) = (asset, rows);
+            if (rows is null) return;
+
+            for (int i = 0; i < rows.Length; i++)
+            {
+                object row = rows.GetValue(i)!;
+                if (s_part!.GetValue(row) is not { } part) continue;
+                uint hidden = 0, traits = 0;
+                if (s_getIsBody!(part) || s_getShared!(part)) hidden = s_headlessFlag & ~(uint)s_hidden!.GetValue(row)!;
+                else if (s_getOnHead!(part)) traits = s_severed & ~Convert.ToUInt32(s_traits!.GetValue(row));
+                if ((hidden | traits) == 0) continue;
+                Change(rows, i, hidden, traits, on: true);
+                s_added.Add((i, hidden, traits));
+            }
+        }
+
+        static void Change(Array rows, int i, uint hidden, uint traits, bool on)
+        {
+            object row = rows.GetValue(i)!;
+            uint h = (uint)s_hidden!.GetValue(row)!, t = Convert.ToUInt32(s_traits!.GetValue(row));
+            s_hidden.SetValue(row, on ? h | hidden : h & ~hidden);
+            s_traits.SetValue(row, Enum.ToObject(s_traits.FieldType, on ? t | traits : t & ~traits));
+            rows.SetValue(row, i);
+        }
     }
 
     static Func<object, bool> CompileBoolField(Type owner, FieldInfo field)

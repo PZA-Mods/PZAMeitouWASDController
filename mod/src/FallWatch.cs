@@ -5,7 +5,9 @@
 //   LedgeRules.FallingSpeed (4 m/s) since the last tick gets a TumbleTracker of its own: the same measuring as a steered fall, so the same
 //   height and, through FallDamage, the same damage. Bodies lying still cost one comparison, so there is no range limit.
 // - It only reads the body: no throw, no nudge, no ragdoll mark. The character TumbleSystem tumbles is left to TumbleSystem (never twice).
-// - A body picked up, put in a bed or cage, gone, dead or moved in one jump (Teleport) ends its fall with no damage.
+// - A body picked up, put in a bed or cage, gone or moved in one jump (Teleport) ends its fall with no damage; so does a player's own dead.
+// - An NPC's or animal's corpse is hurt too (2026-12-24, Discord, Vinty: "the mod stopped counting fall damage once the character is dead"):
+//   Meitou's own hit does nothing to the dead, so the parts take the blow directly (FallDamage.Apply, corpse).
 // - Only where the world is simulated: a joined game's shadow of a character (CharacterCold.Remote) is never hurt here.
 // - "Falling NPCs can explode" (user 2026-12-23, off by default): an NPC, alive or dead, that drops about 12 m or more (LedgeRules.BurstHeight)
 //   dies and bursts as it lands, by Meitou's own burst (CharacterCold.Burst, Lucky Ren mode's: its things drop round the spot, the body is
@@ -25,9 +27,11 @@ public static class FallDamage
     /// <summary>
     /// The legs (LedgeRules.LegBlunt, capped so a leg breaks), the torso and the head, through MedicalState.ApplyHit. With
     /// <paramref name="limbLoss"/>, a fall of LedgeRules.LimbLossHeight or more also takes the worse leg off where the game's own Dismemberment
-    /// setting lets a blow do it (MedicalState.BlowSevers). Returns a summary for the log. Serial phases only.
+    /// setting lets a blow do it (MedicalState.BlowSevers). With <paramref name="corpse"/> a dead body is hurt as well: Meitou's ApplyHit leaves
+    /// the dead alone, so each part takes the same blow here, split as Meitou splits it, and nothing else happens (no blood, no knockout, no
+    /// death); the legs' cap, there to keep them on, is not needed. Returns a summary for the log. Serial phases only.
     /// </summary>
-    public static string Apply(World world, PopulationData data, CharacterCold cold, int slot, float height, bool limbLoss)
+    public static string Apply(World world, PopulationData data, CharacterCold cold, int slot, float height, bool limbLoss, bool corpse = false)
     {
         float blunt = LedgeRules.LegBlunt(height), torso = LedgeRules.TorsoBlunt(height), head = LedgeRules.HeadBlunt(height);
         if (blunt <= 0)
@@ -36,7 +40,8 @@ public static class FallDamage
             return "none";
         }
 
-        if (cold.Medical is not { Dead: false } medical || cold.Race is not { } race) return "no_body";
+        if (cold.Medical is not { } medical || medical.Dead && !corpse || cold.Race is not { } race) return "no_body";
+        bool dead = medical.Dead;
         var ctx = new MedicalContext(data.Bodies.Constants, data.Bodies.Options, race)
         {
             Toughness = cold.Stats?.ScaledToughness ?? 0,
@@ -68,7 +73,7 @@ public static class FallDamage
             else Counters.Add("ledge.leg_loss_refused");   // Dismemberment off, an animal, a robotic or already lost leg
         }
 
-        for (int i = 0; i < medical.Parts.Count && !medical.Dead; i++)
+        for (int i = 0; i < medical.Parts.Count && (dead || !medical.Dead); i++)
         {
             if (i == cut) continue;
             var p = medical.Parts[i];
@@ -77,7 +82,7 @@ public static class FallDamage
             {
                 // a leg breaks, never comes off by the blow. Meitou cuts a limb off by flesh minus stun, and all of a blunt hit goes to the two
                 // together (share 1). Until 2026-12-23 only the flesh was capped, so a second fall on broken legs took them off (headless run)
-                b = LedgeRules.CapForLeg(blunt, p.Flesh - p.Stun, p.MaxHp, 1);
+                b = dead ? blunt : LedgeRules.CapForLeg(blunt, p.Flesh - p.Stun, p.MaxHp, 1);
                 if (b < blunt) Counters.Add("ledge.leg_capped");
             }
             // the torso and the head (2026-11-20): no cap, a high enough fall kills as any blow to a vital part does
@@ -86,10 +91,17 @@ public static class FallDamage
             else continue;
             if (b <= 0) continue;
 
-            medical.ApplyHit(i, new HitDamage(0, b, 0), ctx, events);
+            if (dead)
+            {
+                float perm = data.Bodies.Constants.BluntPermanentOrganDamage;
+                p.Flesh -= b * perm;
+                p.Stun += b * (1 - perm);
+            }
+            else medical.ApplyHit(i, new HitDamage(0, b, 0), ctx, events);
             parts.Add($"{p.Template.StringId} {b:0}");
         }
-        if (medical.Dead) Counters.Add("ledge.fall_death");
+        if (dead) Counters.Add("fall.corpse_hurt");
+        else if (medical.Dead) Counters.Add("ledge.fall_death");
 
         Counters.Add("ledge.legs_hurt");
         foreach (var e in events)
@@ -183,7 +195,7 @@ public sealed class FallWatchSystem(PopulationData data, IRagdollState? ragdolls
 
         if (!table.TryResolveNext(fall.Id, out int at) || at != slot || table.Cold(slot) is not { } cold || !Mine(cold, fall.Id))
         {
-            Counters.Add("fall.aborted");   // gone, dead, picked up, in a bed or cage, or taken over by TumbleSystem
+            Counters.Add("fall.aborted");   // gone, a player's own dead, picked up, in a bed or cage, or taken over by TumbleSystem
             return true;
         }
 
@@ -210,7 +222,7 @@ public sealed class FallWatchSystem(PopulationData data, IRagdollState? ragdolls
         if (end == TumbleEnd.None) return false;
 
         Counters.Add("fall.end." + end.ToString().ToLowerInvariant());
-        if (!ended || !Driver.Settings.NpcFalls || cold.Medical is { Dead: true }) return false;
+        if (!ended || !Driver.Settings.NpcFalls) return false;
         float height = LedgeRules.DamageHeight(TumbleSystem.GroundDrop(combat, tracker.StartY, now, drop), tracker.AirDrop);
         if (height <= LedgeRules.SafeDrop)
         {
@@ -218,7 +230,7 @@ public sealed class FallWatchSystem(PopulationData data, IRagdollState? ragdolls
             return false;
         }
 
-        string hurt = FallDamage.Apply(world, data, cold, slot, height, Driver.Settings.FallLimbLoss);
+        string hurt = FallDamage.Apply(world, data, cold, slot, height, Driver.Settings.FallLimbLoss, corpse: !cold.IsPlayer);
         _hurt++;
         Counters.Add("fall.hurt");
         Log.Line(Strings.Format("log.fall_hurt", fall.Id.Slot, height / 10f, hurt, tracker.MaxDownSpeed / 10f));
@@ -236,11 +248,11 @@ public sealed class FallWatchSystem(PopulationData data, IRagdollState? ragdolls
         Log.Line(Strings.Format("log.fall_burst", id.Slot, height / 10f));
     }
 
-    /// <summary>A body this system may act on: simulated here, free (not carried, no bed or cage), not TumbleSystem's; alive, or an NPC's corpse
-    /// while NPCs can burst.</summary>
+    /// <summary>A body this system may act on: simulated here, free (not carried, no bed or cage), not TumbleSystem's; alive, or an NPC's
+    /// corpse.</summary>
     static bool Mine(CharacterCold cold, CharacterId id) =>
         cold.Remote is null && cold.CarriedBy.IsNone && cold.InSomething == default && cold.Medical is { } medical
-        && (!medical.Dead || Driver.Settings.NpcBurst && !cold.IsPlayer) && TumbleSystem.Tumbling != id;
+        && (!medical.Dead || !cold.IsPlayer) && TumbleSystem.Tumbling != id;
 
     public void Hash(ref StateHasher hasher)
     {

@@ -59,7 +59,7 @@ public static class Strings
         public const string PromptsHint = "A line at the top of the screen with what the controller's buttons do right now. Shows while you use the controller; while you glide or fly it shows with the keyboard too, naming the keys (the dive, letting go, boost, landing).";
         public const string LedgesLabel = "Ledges";
         public const string NpcFallsLabel = "Fall damage for everyone";
-        public const string NpcFallsHint = "On: anyone who falls as a limp body from more than 3 m is hurt, by the same rules as your own falls: NPCs, animals and your squad, thrown, dropped or knocked off a height. Off: only the character you steer over a ledge is hurt. In multiplayer the server's setting counts.";
+        public const string NpcFallsHint = "On: anyone who falls as a limp body from more than 3 m is hurt, by the same rules as your own falls: NPCs, animals and your squad, thrown, dropped or knocked off a height. Dead NPCs and animals too. Off: only the character you steer over a ledge is hurt. In multiplayer the server's setting counts.";
         public const string FallLimbLossLabel = "Falls can cost a leg";
         public const string FallLimbLossHint = "On: a fall of 15 m or more takes a leg off, yours too, where the game's own Dismemberment setting allows it. Off: falls break legs and can kill, but never take one off.";
         public const string NpcBurstLabel = "Falling NPCs can explode";

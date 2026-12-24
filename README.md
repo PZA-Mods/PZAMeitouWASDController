@@ -1,11 +1,12 @@
-# PZA's WASD & Controller Support for Meitou (beta 0.15.2)
+# PZA's WASD & Controller Support for Meitou (beta 0.15.4)
 
-**Version 0.15.2 (beta, 2026-12-23). Needs Meitou 0.33.0 or newer;** checked on 0.33.0 through 0.44.0 and 0.46.2, in test runs, not in long play yet.
+**Version 0.15.4 (beta, 2026-12-24). Needs Meitou 0.33.0 or newer;** checked on 0.33.0 through 0.44.0, 0.46.2 and 0.47.1, in test runs, not in long play yet.
 
+- **Meitou 0.47 (0.15.3):** first person works again.
 - **Group speed works while you steer (0.15.2):** your character keeps to the slowest squad member set to Group within 150 m, with the keys and the controller.
 - **First person (0.15.2):** at a full run your arms swing lower, out of the view.
 - **Falling NPCs can explode (0.15):** NPCs, animals and corpses burst when they drop about 12 m (40 ft) or more; your own characters never do. Settings > Mods, off by default.
-- **Fall damage for everyone (0.14):** anyone who falls as a limp body from more than 3 m is hurt (Settings > Mods, on by default); high falls can cost a leg (off by default).
+- **Fall damage for everyone (0.14):** anyone who falls as a limp body from more than 3 m is hurt (Settings > Mods, on by default), dead NPCs and animals too since 0.15.4; high falls can cost a leg (off by default).
 - **Beds, cages and playing dead:** you can get out with WASD on. Let go of the keys or stick, then hold a direction. A locked cage tells you to right-click for the menu (Pick Lock).
 - **Gates:** the camera no longer jumps up when you walk under one, in third or first person. The same goes for houses dug into a hillside in third person.
 - **Black walls and missing ceilings:** buildings keep their real walls, ceilings and beams in the close views, also while the free camera, a conversation or Photo Mode has the view.
