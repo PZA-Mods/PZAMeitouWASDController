@@ -82,20 +82,27 @@ public static class Prompts
             .. Driver.GlideOn ? [Strings.Get("prompt.flight_glider")] : Array.Empty<string>(),
             Strings.Get("prompt.flight_bail"), Strings.Get("prompt.flight_views"),
         ],
-        Place.Vehicle when keyboard =>
-        [
-            Strings.Get(VehicleDrive.Role == RideRole.Driver ? "prompt.vehicle_drive_kb" : "prompt.vehicle_passenger"),
-            .. VehicleDrive.Role == RideRole.Driver && VehicleDrive.InAir ? [Strings.Get("prompt.vehicle_flight_kb")] : Array.Empty<string>(),
-            Strings.Get("prompt.vehicle_leave_kb"), Strings.Get("prompt.vehicle_views_kb"),
-        ],
-        Place.Vehicle =>
-        [
-            Strings.Get(VehicleDrive.Role == RideRole.Driver ? "prompt.vehicle_drive" : "prompt.vehicle_passenger"),
-            .. VehicleDrive.Role == RideRole.Driver && VehicleDrive.InAir ? [Strings.Get("prompt.vehicle_flight")] : Array.Empty<string>(),
-            Strings.Get("prompt.vehicle_leave"), Strings.Get("prompt.views"),
-        ],
+        Place.Vehicle => ForVehicle(VehicleDrive.Role, VehicleDrive.Mine, keyboard),
         _ => [],
     };
+
+    /// <summary>
+    /// The strip in a vehicle (0.15.5, user: "make sure control strips reflect controls when you're in a vehicle"): what this vehicle's controls
+    /// do now. The jump key / pad A is named for what it does next: take off, hover or land; raise or drop the anchor; raise or lower the ramp.
+    /// </summary>
+    public static string[] ForVehicle(RideRole role, VehicleSeen? v, bool keyboard)
+    {
+        string P(string key) => Strings.Get("prompt.vehicle_" + key + (keyboard ? "_kb" : ""));
+        if (role != RideRole.Driver || v is null) return [Strings.Get("prompt.vehicle_passenger"), P("leave"), P("views")];
+        var items = new List<string> { P(v.Air ? "fly" : v.Water ? "sail" : "drive") };
+        if (v.Air) items.Add(P(v.Phase == "Parked" ? "takeoff" : v.Mode == "Hover" ? "land" : "hover"));
+        else if (v.Anchors > 0) items.Add(P(v.AnchorOut ? "anchor_up" : "anchor_down"));
+        else if (v.Ramps > 0) items.Add(P(v.RampDown ? "ramp_up" : "ramp_down"));
+        items.Add(P("leave"));
+        items.Add(P("more"));
+        items.Add(P("views"));
+        return [.. items.Where(t => t.Length > 0)];
+    }
 
     /// <summary>The place the player is in now.</summary>
     public static Place Now(object player) =>

@@ -1,7 +1,8 @@
-# PZA's WASD & Controller Support for Meitou (beta 0.15.4)
+# PZA's WASD & Controller Support for Meitou (beta 0.15.5)
 
-**Version 0.15.4 (beta, 2026-12-24). Needs Meitou 0.33.0 or newer;** checked on 0.33.0 through 0.44.0, 0.46.2 and 0.47.1, in test runs, not in long play yet.
+**Version 0.15.5 (beta, 2026-12-24). Needs Meitou 0.33.0 or newer;** checked on 0.33.0 through 0.44.0, 0.46.2 and 0.47.1, in test runs, not in long play yet.
 
+- **Vehicles (0.15.5):** W A S D and the stick steer a vehicle directly instead of sending it along a planned route, so it keeps its power uphill. Pull back to reverse cars and boats. The dial has a page with lights and crew, and the control strip shows the vehicle's own controls.
 - **Meitou 0.47 (0.15.3):** first person works again.
 - **Group speed works while you steer (0.15.2):** your character keeps to the slowest squad member set to Group within 150 m, with the keys and the controller.
 - **First person (0.15.2):** at a full run your arms swing lower, out of the view.
@@ -18,7 +19,7 @@
 
 - **[BETA] Glider.** Press jump again in the air, or jump toward a drop of 2.5 m or more, and a glider opens: drift down, steer with W A S D or the stick, land softly with no fall damage. Hold Shift (or L3) to dive; jump again to let go.
 - **[BETA] Controlled flight.** Shift+T (or hold A) takes off. Fly where you look; RT / LT climb and descend; Shift or L3 boosts; a jump press opens the glider; Shift+T lands. On / off in Settings > Mods.
-- **[BETA] Vehicles.** With deseven's VehicleFramework (and MadBeep's vehicles): Shift+Enter gets in and out, W A S D or the stick drive. A parked helicopter takes off with the jump key or a push (the rotor spins up for about 3 s), then hovers; the jump key switches Hover and Land.
+- **[BETA] Vehicles.** With deseven's VehicleFramework (and MadBeep's vehicles): Shift+Enter gets in and out, W A S D or the stick drive, and pulling back reverses cars and boats. A parked helicopter takes off with the jump key or a push (the rotor spins up for about 3 s), then hovers; the jump key switches Hover and Land.
 - **New jump key: Shift+Space,** and it does not pause the game (plain Space still pauses). Settings > Mods > Jump key also offers Shift+I or Ctrl+Shift+U. Shift+U is now free for PZA's Supply Lines.
 - **Weapon pick for keyboard and mouse.** AUTO / HIP / FISTS on the window's Control tab; it was only on the controller's orders dial.
 - **Also in this release (0.11.5):** the over-the-shoulder camera no longer jumps onto gates and arches; an Over-the-shoulder distance setting; runs on Meitou 0.27.

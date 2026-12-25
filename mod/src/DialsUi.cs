@@ -116,7 +116,7 @@ public sealed class DialsUi : IUiExtension
     };
 
     static string ArtName(int slots, bool squad) => squad ? (slots == SquadWheel.SmallRing ? "s8" : "s12")
-        : slots switch { <= 3 => "t3", 9 => "t9", _ => "t8" };
+        : slots switch { <= 3 => "t3", 5 => "t5", 6 => "t6", 9 => "t9", _ => "t8" };
 
     /// <summary>A text dial (screens, Orders): the same layout as Dial.Draw.</summary>
     static UiNode? TextDial(UiRect vp, Dial dial, object player)
@@ -127,7 +127,7 @@ public sealed class DialsUi : IUiExtension
         var c = new Vector2(vp.Width / 2f, vp.Height / 2f);
         float s = vp.Height / 1080f, ts = MathF.Max(0.95f, s), radius = 230 * s, outer = radius + 70 * s, step = MathF.Tau / slots;
         string art = ArtName(slots, false);
-        if (art == "t3" && slots != 3 || art == "t8" && slots != 8 || art == "t9" && slots != 9) Counters.Add("wheel.native_art_count");
+        if (art == "t3" && slots != 3 || art == "t5" && slots != 5 || art == "t6" && slots != 6 || art == "t8" && slots != 8 || art == "t9" && slots != 9) Counters.Add("wheel.native_art_count");
         var root = Root(vp);
         float size = ArtSize(outer);
         root.Children.Add(Picture("ring", Art("ring", art), c, size));

@@ -56,18 +56,18 @@ public static class ScreenWheel
         Available: p => AirCombatLink.RidingBehemoth(p) != 0))];
 
     /// <summary>
-    /// Hold LB: the screens, and with the D-pad left / right the Orders dial's pages too: Stances, Tasks, Weapons, Vehicles, Attacks.
+    /// Hold LB: the screens, and with the D-pad left / right the Orders dial's pages too: Stances, Tasks, Weapons, Vehicles, Vehicle settings, Attacks.
     /// </summary>
     public static readonly Dial Dial = new("screens", [PadButton.LeftBumper], "screens.title",
-        [[.. Entries.Select(Make)], OrdersDial.StancePage, OrdersDial.TaskPage, OrdersDial.WeaponPage, OrdersDial.VehiclePage, AttackPage],
-        ["screens.title", "orders.stances", "orders.tasks", "orders.weapons", "orders.vehicle", "orders.attacks"]);
+        [[.. Entries.Select(Make)], OrdersDial.StancePage, OrdersDial.TaskPage, OrdersDial.WeaponPage, OrdersDial.VehiclePage, OrdersDial.VehicleSettingsPage, AttackPage],
+        ["screens.title", "orders.stances", "orders.tasks", "orders.weapons", "orders.vehicle", "orders.vehicle_settings", "orders.attacks"]);
 
     /// <summary>
     /// Hold LB while mounted on Stobe: automatically flips page 1 to Stobe's 8 weapons (D-pad ◀ ▶ still reaches Screens / Orders pages).
     /// </summary>
     public static readonly Dial BehemothDial = new("behemoth", [PadButton.LeftBumper], "behemoth.title",
-        [BehemothPage, [.. Entries.Select(Make)], OrdersDial.StancePage, OrdersDial.TaskPage, OrdersDial.WeaponPage, OrdersDial.VehiclePage, AttackPage],
-        ["behemoth.title", "screens.title", "orders.stances", "orders.tasks", "orders.weapons", "orders.vehicle", "orders.attacks"]);
+        [BehemothPage, [.. Entries.Select(Make)], OrdersDial.StancePage, OrdersDial.TaskPage, OrdersDial.WeaponPage, OrdersDial.VehiclePage, OrdersDial.VehicleSettingsPage, AttackPage],
+        ["behemoth.title", "screens.title", "orders.stances", "orders.tasks", "orders.weapons", "orders.vehicle", "orders.vehicle_settings", "orders.attacks"]);
 
     public static bool IsOpen => Dial.IsOpen || BehemothDial.IsOpen;
     public static Dial ActiveDial => BehemothDial.IsOpen ? BehemothDial : Dial;

@@ -39,12 +39,13 @@ public static class VehicleRules
     /// </summary>
     public const float FullAhead = 600f;
     /// <summary>A body length is read inside this range (units): a broken definition cannot make a point at zero or across the map.</summary>
-    public const float MinLength = 10f, MaxLength = 400f;
+    public const float MinLength = 10f, MaxLength = 2000f;   // 0.15.5: was 400; MadBeep's Cetus is 900 long, and a point inside its hull stopped it
     /// <summary>
-    /// A new point goes this often while pushing (seconds). The framework steers by hand when move orders follow each other within
-    /// Route.SteerGap (0.5 s): the driver aims straight at the point, with no path search; one every 0.25 s keeps that on.
+    /// How the framework tells steering from a click (0.4.0, PlayerMoves): orders that keep coming, none missing for 0.15 s, are direct control
+    /// after 0.5 s; anything rarer is a click each, waited for and then driven by a planned route. So a point goes every tick while pushing, as
+    /// the game's own held right button does. (Until 0.15.4 one went every 0.25 s: enough before 0.4.0, a string of clicks since.)
     /// </summary>
-    public const float SteerEverySeconds = 0.25f;
+    public const float ClickSeconds = 0.15f;
     /// <summary>A push under this counts as none.</summary>
     public const float DeadPush = 0.05f;
     /// <summary>A vehicle within this of an on-foot character (units, past half its length) can be boarded with Shift+Enter.</summary>
@@ -76,17 +77,87 @@ public static class VehicleRules
     /// backs the vehicle.
     /// </summary>
     public const float GroundStop = 12f, GroundFull = 85f;
+    /// <summary>
+    /// The same for a point ahead (0.15.5): the push's share up to FullPush runs to the framework's 100 (its speed is the push), a full push goes
+    /// far past it. The driver gives full throttle only with room to stop before the point (VehicleDriver.Direct, StopSpeed): a point 11 m off
+    /// eased the engine off, felt most up a hill; the held right mouse button's point is as far as the cursor.
+    /// </summary>
+    public const float AheadBand = 100f, FullPush = 0.95f, AheadFar = 800f;
 
-    /// <summary>A ground or water vehicle's point: along <paramref name="dir"/>, half the body's length plus the push's share of GroundStop..GroundFull.</summary>
-    public static Vector3? GroundTarget(Vector3 pos, Vector2 dir, float length)
+    /// <summary>How far past the body the point goes for a push ahead.</summary>
+    public static float Ahead(float push) => push >= FullPush ? s_testAhead ?? AheadFar : GroundStop + push / FullPush * (AheadBand - GroundStop);
+
+    /// <summary>Test harness only: the older point (85) and the older gap between points in ticks, to compare the drives in one game.</summary>
+    internal static float? s_testAhead;
+    internal static long s_testGap;
+
+    /// <summary>
+    /// How long after the push ends the vehicle is braked by points on its own body instead of the stop order (seconds): the framework keeps it
+    /// under direct control, so the next push drives at once; after a stop each push waits its half second to be told from a click.
+    /// </summary>
+    public const float BrakeHold = 3f;
+
+    /// <summary>
+    /// A ground or water vehicle's point: along <paramref name="dir"/>, half the body's length plus the push's share of GroundStop..GroundFull
+    /// (AheadFull for a push not behind the nose). A hull pulled back (<paramref name="hull"/>, 0.15.5) gets it straight in the wedge behind its
+    /// stern: 0.4.0 backs a boat only to a point there (HelmZones: farther astern than it is to the side), and on a long hull a point half a length
+    /// off in a slanting direction lay beside it, so it came about instead. How far to the side it lies turns the stern that way.
+    /// </summary>
+    public static Vector3? GroundTarget(Vector3 pos, Vector2 dir, float length, Vector2? forward = null, float width = 0, bool hull = false)
     {
         if (!Finite(pos) || !Finite(dir)) return null;
         float push = Push(dir);
         if (push < DeadPush) return null;
         var u = Vector2.Normalize(dir);
-        float d = Length(length) / 2 + GroundStop + push * (GroundFull - GroundStop);
+        bool behind = Behind(forward, dir);
+        if (!hull && behind && !Astern(forward!.Value, dir))
+        {
+            // a push beside the car, or a little behind that, turns it ahead: the point goes just before abeam on that side (0.15.5, seen in the
+            // game: D from a standstill backed the car round and left its nose looking the other way; only a real pull backs it)
+            var f = Vector2.Normalize(forward.Value);
+            var side = new Vector2(f.Y, -f.X);
+            u = Vector2.Normalize(side * (Vector2.Dot(u, side) < 0 ? -1 : 1) + f * AbeamAhead);
+            behind = false;
+        }
+        float past = forward is null || behind ? GroundStop + push * (GroundFull - GroundStop) : Ahead(push), half = Length(length) / 2;
+        if (hull && behind && Astern(forward!.Value, dir))
+        {
+            var f = Vector2.Normalize(forward.Value);
+            var side = new Vector2(f.Y, -f.X);
+            float beam = float.IsFinite(width) ? Math.Clamp(width, 0, 2 * half) / 2 : 0;
+            // the wedge is no wider than 1.5 beams past the side (HelmZones.StrafeBeams): a narrow boat came about instead (seen in the game)
+            float most = beam + MathF.Min(AsternSlant * past, AsternBeams * 2 * beam);
+            float across = Vector2.Dot(u, side), slant = Math.Clamp(across * (half + past), -most, most);
+            var p = -f * (half + past) + side * slant;
+            return new Vector3(pos.X + p.X, pos.Y, pos.Z + p.Y);
+        }
+        // past the body's own edge that way: near a corner that lies farther out than half the length (a slanting light push aimed at a point on a
+        // wide body, which stops it: fuzz find, 0.15.5)
+        float wide = float.IsFinite(width) ? Math.Clamp(width, 0, 2 * half) / 2 : 0, edge = half;
+        if (forward is { } nose && Finite(nose) && nose.LengthSquared() > 1e-6f)
+        {
+            var n = Vector2.Normalize(nose);
+            float c = MathF.Abs(Vector2.Dot(u, n)), si = MathF.Abs(u.X * n.Y - u.Y * n.X);
+            edge = MathF.Min(half / MathF.Max(c, 1e-4f), wide / MathF.Max(si, 1e-4f));
+            // a car backs up to a point behind it only within 100 of its body: measured from the edge itself, so a pull just behind abeam backs too
+            if (!behind || hull) edge = MathF.Max(half, edge);
+        }
+        float d = edge + past;
         return new Vector3(pos.X + u.X * d, pos.Y, pos.Z + u.Y * d);
     }
+
+    /// <summary>How far to the side of the stern a backing hull's point goes, as a share of how far behind it lies (under 1: the astern wedge).</summary>
+    public const float AsternSlant = 0.7f;
+    /// <summary>How far past the hull's side that point may lie, in beams (the framework's wedge ends at 1.5).</summary>
+    public const float AsternBeams = 1.4f;
+
+    /// <summary>How far before abeam a sideways push's point lies for a car, as a share of how far to the side.</summary>
+    public const float AbeamAhead = 0.1f;
+
+    /// <summary>Whether a vehicle backs for this push: more than about 110 degrees off its nose (nearer to abeam it turns).</summary>
+    public static bool Astern(Vector2 forward, Vector2 dir) =>
+        Finite(forward) && Finite(dir) && forward.LengthSquared() > 1e-6f && Push(dir) >= DeadPush
+        && Vector2.Dot(Vector2.Normalize(dir), Vector2.Normalize(forward)) < -0.35f;
 
     /// <summary>Whether the push points behind the vehicle (more than a right angle off its nose): the framework then backs up.</summary>
     public static bool Behind(Vector2? forward, Vector2 dir) =>
@@ -114,15 +185,24 @@ public static class VehicleRules
         return new Vector3(pos.X + u.X * d, pos.Y, pos.Z + u.Y * d);
     }
 
+    /// <summary>Whether a point goes now: with a push, once a tick (a clock that went back, a new world, lets one through).</summary>
+    public static bool Resend(long now, long last, Vector2 dir) => Push(dir) >= DeadPush && now != last && (s_testGap <= 1 || now < last || last == long.MinValue || now - last >= s_testGap);
+
+    /// <summary>An anchor or a ramp is let down by the jump key / pad A only slower than this (units per second, 1.5 m/s): dropped at speed, an
+    /// anchor stops the ship hard enough to throw people off (the framework's own rule), and no thumb should do that by accident.</summary>
+    public const float StillSpeed = 15f;
+
     /// <summary>
-    /// Whether a new point goes now: only with a push, only with a working clock, the first at once and then one every SteerEverySeconds (a
-    /// clock that went back, a new world, lets one through).
+    /// A steer for the framework's own flight order (0.4.0), which has no floor or ceiling of its own: no lower than FloorShare of the clearance
+    /// over the ground, no higher than CeilingTimes of the set height. A steer left empty by that holds the height (a zero would let go).
     /// </summary>
-    public static bool Resend(long now, long last, float tickSeconds, Vector2 dir)
+    public static Vector3 FlightSteer(Vector3 steer, float above, float clearance, float cruise)
     {
-        if (Push(dir) < DeadPush || !(tickSeconds > 0) || !float.IsFinite(tickSeconds)) return false;
-        if (last == long.MinValue || now < last) return true;
-        return (now - last) * (double)tickSeconds >= SteerEverySeconds;
+        var s = HandsRules.Clean(steer);
+        if (s == Vector3.Zero) return s;
+        if (s.Y < 0 && float.IsFinite(above) && above <= HandsRules.FloorShare * clearance) s.Y = 0;
+        if (s.Y > 0 && float.IsFinite(above) && cruise > 0 && above >= HandsRules.CeilingTimes * cruise) s.Y = 0;
+        return s == Vector3.Zero ? new Vector3(0, 0.001f, 0) : s;
     }
 
     /// <summary>The push a take-off's point is set with (a tenth: 60 units out, or 1.5 body lengths when that is farther).</summary>
@@ -153,7 +233,25 @@ public sealed record VehicleSeen(int Id, Vector3 Position, float Length, bool Ai
     public float Rotor { get; init; } = float.NaN;
     /// <summary>The nose's way on the ground (world x, z; null when the rotation was not read): for the reverse counter.</summary>
     public Vector2? Forward { get; init; }
+    /// <summary>0.15.5: a boat; the body's width; how many ramps and anchors it has (0 on a framework that does not say).</summary>
+    public bool Water { get; init; }
+    public float Width { get; init; }
+    public int Ramps { get; init; }
+    public int Anchors { get; init; }
+    /// <summary>An anchor is let go or down (the next order raises it), and one is on the bed (the framework then takes no move order).</summary>
+    public bool AnchorOut { get; init; }
+    public bool AnchorHolds { get; init; }
+    public bool HasLights { get; init; }
+    public bool LightsOff { get; init; }
+    /// <summary>An air vehicle's height over the ground, its set height and its least clearance (units; NaN: not read), and the crew's stance ("" not read).</summary>
+    public float Above { get; init; } = float.NaN;
+    public float Cruise { get; init; } = float.NaN;
+    public float Clearance { get; init; } = float.NaN;
+    public string Stance { get; init; } = "";
 }
+
+/// <summary>What the player asks of the vehicle they drive (the dial's VEHICLE pages; the jump key / pad A gives the first that fits it).</summary>
+public enum VehicleAsk { None, Flight, Anchor, Ramp, Lights, Higher, Lower, FightAuto, FightEvade, FightOff }
 
 /// <summary>The run-time link to VehicleFramework: its published views and the orders WASD sends.</summary>
 public static class VehicleLink
@@ -165,7 +263,8 @@ public static class VehicleLink
     static MethodInfo? s_extra;
     static PropertyInfo? s_all, s_id, s_idValue, s_def, s_size, s_medium, s_driverSeat, s_pos, s_riders, s_speed, s_usable, s_destroyed,
         s_flight, s_mode, s_phase, s_goal, s_rampDown, s_rampLowered, s_vBroken, s_held, s_stranded, s_rotor, s_rotation;
-    static ConstructorInfo? s_newId, s_board, s_leave, s_flightOrder, s_rampOrder;
+    static readonly Dictionary<(Type, string), PropertyInfo?> s_props = new();
+    static ConstructorInfo? s_newId, s_board, s_leave, s_flightOrder, s_rampOrder, s_steerOrder, s_anchorOrder, s_lightsOrder, s_heightOrder, s_stanceOrder;
     static Type? s_modeType;
 
     /// <summary>The offline check's stand-in for the type lookup (null: the real one).</summary>
@@ -196,6 +295,13 @@ public static class VehicleLink
             s_leave = leave?.GetConstructor([list]);
             s_flightOrder = id is null || s_modeType is null ? null : fly?.GetConstructor([id, s_modeType]);
             s_rampOrder = id is null ? null : ramp?.GetConstructor([id, typeof(bool)]);   // optional: only to raise a ramp before a take-off
+            // 0.15.5, all optional (VehicleFramework 0.4.0): what an older one lacks is dimmed on the dial and left out of the strip
+            ConstructorInfo? Order(string name, Type arg) => id is null ? null : Find(name)?.GetConstructor([id, arg]);
+            s_steerOrder = Order("FlightSteerOrder", typeof(Vector3));
+            s_anchorOrder = Order("AnchorOrder", typeof(bool));
+            s_lightsOrder = Order("VehicleLightsOrder", typeof(bool));
+            s_heightOrder = Order("SetFlightHeight", typeof(float));
+            s_stanceOrder = Find("CombatStance") is { IsEnum: true } st ? Order("SetCombatStance", st) : null;
             var extra = snapshotType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
                 .FirstOrDefault(m => m.Name == "Extra" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0);
             s_all = views.GetProperty("All");
@@ -228,7 +334,8 @@ public static class VehicleLink
         s_extra = null;
         s_all = s_id = s_idValue = s_def = s_size = s_medium = s_driverSeat = s_pos = s_riders = s_speed = s_usable = s_destroyed = null;
         s_flight = s_mode = s_phase = s_goal = s_rampDown = s_rampLowered = s_vBroken = s_held = s_stranded = s_rotor = s_rotation = null;
-        s_newId = s_board = s_leave = s_flightOrder = s_rampOrder = null;
+        s_newId = s_board = s_leave = s_flightOrder = s_rampOrder = s_steerOrder = s_anchorOrder = s_lightsOrder = s_heightOrder = s_stanceOrder = null;
+        s_props.Clear();
         s_modeType = null;
     }
 
@@ -256,6 +363,17 @@ public static class VehicleLink
         return list;
     }
 
+    /// <summary>A property by name, looked up once per type (null when it has none).</summary>
+    static object? Get(object? o, string name)
+    {
+        if (o is null) return null;
+        var key = (o.GetType(), name);
+        if (!s_props.TryGetValue(key, out var p)) s_props[key] = p = key.Item1.GetProperty(name);
+        return p?.GetValue(o);
+    }
+
+    static float Num(object? value) => value is float f ? f : float.NaN;
+
     static VehicleSeen? Of(object v)
     {
         var t = v.GetType();
@@ -280,11 +398,28 @@ public static class VehicleLink
             phase = s_phase?.GetValue(flight)?.ToString() ?? "";
             if (s_rotor?.GetValue(flight) is float r) rotor = r;
         }
+        var flightView = s_flight?.GetValue(v);
+        int ramps = 0, anchors = 0;
+        bool rampDown = s_rampDown?.GetValue(v) is true || s_rampLowered?.GetValue(v) is float rl && rl > 0, anchorOut = false, anchorHolds = false;
+        if (Get(v, "Ramps") is System.Collections.IEnumerable rs)
+            foreach (var r in rs) { ramps++; rampDown |= Get(r, "Down") is true || Get(r, "Lowered") is float low && low > 0; }
+        if (Get(v, "Anchors") is System.Collections.IEnumerable ans)
+            foreach (var an in ans)
+            {
+                anchors++;
+                string at = Get(an, "Phase")?.ToString() ?? "";
+                anchorOut |= at is "Waiting" or "Falling" or "Down";
+                anchorHolds |= at is "Down" or "Heaving";
+            }
         return new VehicleSeen(id, pos, length, s_medium?.GetValue(def)?.ToString() == "Air", mode, phase, s_speed?.GetValue(v) is float sp ? sp : 0,
             s_usable?.GetValue(v) is not false, s_destroyed?.GetValue(v) is true, s_riders?.GetValue(v) as CharacterId[] ?? [],
             s_driverSeat?.GetValue(def) is int ds ? ds : 0, s_goal?.GetValue(v) is not null)
         {
-            RampDown = s_rampDown?.GetValue(v) is true || s_rampLowered?.GetValue(v) is float rl && rl > 0,
+            RampDown = rampDown, Ramps = ramps, Anchors = anchors, AnchorOut = anchorOut, AnchorHolds = anchorHolds,
+            Water = s_medium?.GetValue(def)?.ToString() == "Water", Width = s_size?.GetValue(def) is Vector3 body ? body.X : 0,
+            HasLights = s_lightsOrder is not null && Get(def, "Lights") is System.Collections.ICollection { Count: > 0 }, LightsOff = Get(v, "LightsOff") is true,
+            Above = Num(Get(flightView, "Above")), Cruise = Num(Get(flightView, "CruiseHeight")), Clearance = Num(Get(Get(def, "Flight"), "Clearance")),
+            Stance = s_stanceOrder is null ? "" : Get(v, "CombatStance")?.ToString() ?? "",
             Broken = s_vBroken?.GetValue(v) is true, Held = s_held?.GetValue(v) is true, Stranded = s_stranded?.GetValue(v) is true, Rotor = rotor,
             // the framework's vehicle space has z forward: the nose's way is +z turned by the body's rotation
             Forward = s_rotation?.GetValue(v) is Quaternion q && Vector3.Transform(Vector3.UnitZ, q) is var f ? new Vector2(f.X, f.Z) : null,
@@ -319,7 +454,26 @@ public static class VehicleLink
 
     /// <summary>Raises (or lowers) the vehicle's ramp; false without the framework's RampOrder.</summary>
     public static bool Ramp(WorldSession session, int vehicle, bool lower) =>
-        s_rampOrder is not null && Send(session, () => s_rampOrder.Invoke([s_newId!.Invoke([vehicle]), lower]), lower ? "ramp_down" : "ramp_up");
+        s_rampOrder is not null && Send(session, () =>
+        {
+            var o = s_rampOrder.Invoke([s_newId!.Invoke([vehicle]), lower]);
+            // 0.4.0: ships with several ramps; -1 is every one of them (without it only the first moved, and one left down holds the vehicle)
+            if (o.GetType().GetProperty("Ramp") is { } which && which.PropertyType == typeof(int)) which.SetValue(o, -1);
+            return o;
+        }, lower ? "ramp_down" : "ramp_up");
+
+    static bool Give(WorldSession session, ConstructorInfo? order, int vehicle, object arg, string what) =>
+        order is not null && Send(session, () => order.Invoke([s_newId!.Invoke([vehicle]), arg]), what);
+
+    /// <summary>Whether the framework has its own flight steering (0.4.0, our pull request there); without it the pilot is patched (VehicleHandsPatch).</summary>
+    public static bool SteersFlight => s_steerOrder is not null;
+    public static bool SteerFlight(WorldSession session, int vehicle, Vector3 steer) =>
+        Give(session, s_steerOrder, vehicle, steer, steer == Vector3.Zero ? "flight_release" : "flight_steer");
+    public static bool Anchor(WorldSession session, int vehicle, bool drop) => Give(session, s_anchorOrder, vehicle, drop, drop ? "anchor_drop" : "anchor_raise");
+    public static bool Lights(WorldSession session, int vehicle, bool off) => Give(session, s_lightsOrder, vehicle, off, "lights");
+    public static bool Height(WorldSession session, int vehicle, float metres) => Give(session, s_heightOrder, vehicle, metres, "height");
+    public static bool Stance(WorldSession session, int vehicle, string stance) =>
+        s_stanceOrder is not null && Give(session, s_stanceOrder, vehicle, Enum.Parse(s_stanceOrder.GetParameters()[1].ParameterType, stance), "stance");
 
     public static bool FlightMode(WorldSession session, int vehicle, bool hover) =>
         s_flightOrder is not null && Send(session, () => s_flightOrder.Invoke([s_newId!.Invoke([vehicle]), Enum.Parse(s_modeType!, hover ? "Hover" : "Land")]),
@@ -329,8 +483,13 @@ public static class VehicleLink
 /// <summary>The control tick's vehicle part.</summary>
 public static class VehicleDrive
 {
-    /// <summary>The input step's ask: Shift+Enter or the dial's BOARD / LEAVE (board on foot, get out when riding); the dial's HOVER / LAND.</summary>
-    public static bool BoardOrLeavePressed, FlightModePressed;
+    /// <summary>The input step's ask: Shift+Enter or the dial's BOARD / LEAVE (board on foot, get out when riding); get out when riding).</summary>
+    public static bool BoardOrLeavePressed;
+    /// <summary>0.15.5: the dial's asks of the vehicle driven.</summary>
+    public static VehicleAsk Asked;
+    /// <summary>The vehicle the steered character is in, as last seen (the strip and the dial read it; null on foot).</summary>
+    public static VehicleSeen? Mine { get; private set; }
+    public static bool Drives => Riding && Role == RideRole.Driver && Mine is not null;
 
     /// <summary>What the frame and the dial read: the role now, whether the vehicle flies, whether a vehicle can be boarded.</summary>
     public static RideRole Role { get; private set; }
@@ -342,10 +501,15 @@ public static class VehicleDrive
     static Vector3 s_lastSteer;
     static bool s_moving, s_handsHeld, s_reverseLogged;
     static int s_vehicle;
+    static long s_noticeAt = long.MinValue;
+    static bool s_native;
 
     public static void Reset()
     {
-        BoardOrLeavePressed = FlightModePressed = false;
+        BoardOrLeavePressed = false;
+        Asked = VehicleAsk.None;
+        Mine = null;
+        s_noticeAt = long.MinValue;
         Role = RideRole.None;
         InAir = CanBoard = false;
         s_lastSent = s_handsSent = long.MinValue;
@@ -368,8 +532,10 @@ public static class VehicleDrive
     /// </summary>
     public static bool Tick(WorldSession session, CharacterSnapshot lead, Vector2 dir, Vector3 steer3, ref bool jump)
     {
-        bool boardOrLeave = BoardOrLeavePressed, modeAsk = FlightModePressed;
-        BoardOrLeavePressed = FlightModePressed = false;
+        bool boardOrLeave = BoardOrLeavePressed, modeAsk = Asked == VehicleAsk.Flight;
+        var ask = Asked;
+        BoardOrLeavePressed = false;
+        Asked = VehicleAsk.None;
         var vehicles = VehicleLink.Read(session.CurrentSnapshot);
         if (vehicles.Count == 0)
         {
@@ -393,6 +559,7 @@ public static class VehicleDrive
                 Log.Line(Strings.Format("log.vehicle_left", s_vehicle));
             }
             Role = RideRole.None;
+            Mine = null;
             InAir = false;
             s_moving = s_handsHeld = false; s_lastSent = s_handsSent = long.MinValue; s_vehicle = 0;
             var near = Nearest(vehicles, lead.Position);
@@ -411,6 +578,7 @@ public static class VehicleDrive
             s_moving = s_handsHeld = false; s_lastSent = s_handsSent = long.MinValue;
         }
         Role = role;
+        Mine = mine;
         InAir = mine.Air;
         CanBoard = false;
         s_vehicle = mine.Id;
@@ -430,6 +598,10 @@ public static class VehicleDrive
         }
 
         long now = session.World.Tick;
+        // 0.15.5: on a boat the jump key / pad A is the anchor, on a ground vehicle with a ramp the ramp (in the air: take off, hover, land)
+        if (jumped && !mine.Air) ask = mine.Anchors > 0 ? VehicleAsk.Anchor : mine.Ramps > 0 ? VehicleAsk.Ramp : ask;
+        if (ask is not (VehicleAsk.None or VehicleAsk.Flight) && !mine.Destroyed) { s_weigh = -1; Do(session, mine, ask); }
+        Weigh(session, mine);
         bool pushing = VehicleRules.Push(dir) >= VehicleRules.DeadPush;
         if ((jumped || modeAsk) && mine.Air && !mine.Destroyed)
         {
@@ -455,7 +627,7 @@ public static class VehicleDrive
 
         // an air vehicle that hovers or cruises: hands in space (VehicleHandsPatch); on the ground, taking off or landing the framework's pilot
         // flies it by the points below
-        if (mine.Air && mine.Phase is "Hover" or "Cruise" && VehicleLink.HandsOn)
+        if (mine.Air && mine.Phase is "Hover" or "Cruise" && (Native || VehicleLink.HandsOn))
         {
             var steer = HandsRules.Clean(steer3);
             if (steer != Vector3.Zero)
@@ -465,8 +637,6 @@ public static class VehicleDrive
                     // taking the controls: the route ends, and Hover is the mode, so it does not land at the end of an old one
                     session.World.Commands.Enqueue(new StopCommand([lead.Id]) { Tick = now });
                     if (mine.Mode != "Hover") VehicleLink.FlightMode(session, mine.Id, hover: true);
-        // a parked air vehicle waits for its ramp to come up before the rotor starts (FlightPilot.Parked): raise it with the take-off
-        if (mine.RampDown && VehicleLink.Ramp(session, mine.Id, lower: false)) Log.Line(Strings.Format("log.vehicle_ramp_up", mine.Id));
                     s_moving = false;
                     Counters.Add("vehicle.hands_take");
                     Log.Line(Strings.Format("log.hands_take", mine.Id));
@@ -475,7 +645,8 @@ public static class VehicleDrive
                 if (s_handsSent == long.MinValue || now < s_handsSent || now - s_handsSent >= HandsRules.Refresh
                     || Vector3.DistanceSquared(steer, s_lastSteer) > 0.0025f)
                 {
-                    SendHands(session, mine.Id, steer);
+                    if (Native) { s_native = true; VehicleLink.SteerFlight(session, mine.Id, VehicleRules.FlightSteer(steer, mine.Above, mine.Clearance, mine.Cruise)); }
+                    else SendHands(session, mine.Id, steer);
                     s_handsSent = now;
                     s_lastSteer = steer;
                 }
@@ -513,6 +684,19 @@ public static class VehicleDrive
                 }
                 return true;
             }
+            if (s_moving && !mine.Air && VehicleRules.s_testGap == 0)
+            {
+                if (s_brakeFrom == long.MinValue || now < s_brakeFrom) s_brakeFrom = now;
+                if ((now - s_brakeFrom) * (double)session.World.TickSeconds < VehicleRules.BrakeHold)
+                {
+                    if (now == s_lastSent) return true;
+                    session.World.Commands.Enqueue(new MoveOrder([lead.Id], mine.Position) { Tick = now });   // on the body: the brakes
+                    s_lastSent = now;
+                    Counters.Add("vehicle.brake");
+                    return true;
+                }
+            }
+            s_brakeFrom = long.MinValue;
             if (s_moving)
             {
                 session.World.Commands.Enqueue(new StopCommand([lead.Id]) { Tick = now });   // the driver's stop clears the vehicle's route
@@ -522,18 +706,26 @@ public static class VehicleDrive
             }
             return true;
         }
-        if (!VehicleRules.Resend(now, s_lastSent, session.World.TickSeconds, dir))
+        s_brakeFrom = long.MinValue;
+        if (mine.AnchorHolds)
+        {
+            Tell(session, "notice.vehicle_anchored");   // the framework takes no move order now: say how to raise it, and send none
+            Counters.Add("vehicle.anchored_push");
+            return true;
+        }
+        if (mine.RampDown && !mine.Air) Tell(session, "notice.vehicle_ramp_down");   // it drives once the ramp is up
+        if (!VehicleRules.Resend(now, s_lastSent, dir))
         {
             Counters.Add("vehicle.held");
             return true;
         }
         // an air vehicle's point stays far (its pilot flies at it); a ground or water vehicle's sits within the framework's direct-control
         // band, so a pull behind backs it up instead of turning it round (VehicleRules.GroundTarget)
-        var target = mine.Air ? VehicleRules.Target(mine.Position, dir, mine.Length) : VehicleRules.GroundTarget(mine.Position, dir, mine.Length);
+        var target = mine.Air ? VehicleRules.Target(mine.Position, dir, mine.Length) : VehicleRules.GroundTarget(mine.Position, dir, mine.Length, mine.Forward, mine.Width, mine.Water);
         if (target is null) return true;
         session.World.Commands.Enqueue(new MoveOrder([lead.Id], target.Value) { Tick = now });
         Counters.Add("vehicle.steer");
-        if (!mine.Air && VehicleRules.Behind(mine.Forward, dir))
+        if (!mine.Air && mine.Forward is { } nose && VehicleRules.Astern(nose, dir))
         {
             Counters.Add("vehicle.reverse");
             if (!s_reverseLogged) { s_reverseLogged = true; Log.Line(Strings.Format("log.vehicle_reverse", mine.Id)); }
@@ -549,6 +741,9 @@ public static class VehicleDrive
     /// </summary>
     static void TakeOff(WorldSession session, CharacterSnapshot lead, VehicleSeen mine, Vector2 dir, long now)
     {
+        // a parked air vehicle waits for its ramps to come up before the rotor starts (FlightPilot.Parked): raise them with the take-off (0.15.5:
+        // this stood in the part that runs only in the air, so it never helped)
+        if (mine.RampDown && VehicleLink.Ramp(session, mine.Id, lower: false)) Log.Line(Strings.Format("log.vehicle_ramp_up", mine.Id));
         if (mine.Mode != "Hover") VehicleLink.FlightMode(session, mine.Id, hover: true);
         // a light push's point (60 m at most, 1.5 body lengths at least): the take-off, not a long leg
         var heading = VehicleRules.Push(dir) >= VehicleRules.DeadPush ? Vector2.Normalize(dir) * VehicleRules.TakeOffPush : new Vector2(0, -VehicleRules.TakeOffPush);
@@ -563,8 +758,84 @@ public static class VehicleDrive
         Driver.ShowNotice(Strings.Get("notice.vehicle_takeoff"));
     }
 
+    /// <summary>
+    /// The framework's own flight steering where it has it. Not in multiplayer: its orders are not sent to the host there, ours are
+    /// (vehicle_hands, NetHook), so the patched pilot stays for that.
+    /// </summary>
+    static bool Native => VehicleLink.SteersFlight && !NetLink.Active;
+
+    /// <summary>A notice at most every four seconds (a held push would show it each tick).</summary>
+    static void Tell(WorldSession session, string key)
+    {
+        long now = session.World.Tick;
+        if (s_noticeAt != long.MinValue && now >= s_noticeAt && (now - s_noticeAt) * (double)session.World.TickSeconds < 4) return;
+        s_noticeAt = now;
+        Driver.ShowNotice(Strings.Get(key + (Prompts.PadInUse ? "" : "_kb")));
+    }
+
+    /// <summary>One of the dial's asks (or the jump key's): the framework tells the player itself when it refuses one.</summary>
+    static void Do(WorldSession session, VehicleSeen mine, VehicleAsk ask)
+    {
+        bool moving = MathF.Abs(mine.Speed) > VehicleRules.StillSpeed;
+        string? told = null;
+        switch (ask)
+        {
+            case VehicleAsk.Anchor when mine.Anchors > 0:
+                if (!mine.AnchorOut && moving) told = "notice.vehicle_too_fast";
+                else if (mine.AnchorOut && mine.RampDown)
+                {
+                    // the framework weighs no anchor while a ramp is down (seen in the game, 0.15.5: MadBeep's landing craft starts with both
+                    // down): the ramp first, the anchor once it is up (Weigh)
+                    if (!VehicleLink.Ramp(session, mine.Id, lower: false)) break;
+                    (s_weigh, s_weighAt) = (mine.Id, session.World.Tick);
+                    told = "notice.vehicle_ramp_then_anchor";
+                }
+                else if (VehicleLink.Anchor(session, mine.Id, drop: !mine.AnchorOut)) told = mine.AnchorOut ? "notice.vehicle_anchor_up" : "notice.vehicle_anchor_down";
+                break;
+            case VehicleAsk.Ramp when mine.Ramps > 0:
+                if (!mine.RampDown && moving) told = "notice.vehicle_too_fast";
+                else if (VehicleLink.Ramp(session, mine.Id, lower: !mine.RampDown)) told = mine.RampDown ? "notice.vehicle_ramp_raise" : "notice.vehicle_ramp_lower";
+                break;
+            case VehicleAsk.Lights when mine.HasLights:
+                if (VehicleLink.Lights(session, mine.Id, off: !mine.LightsOff)) told = mine.LightsOff ? "notice.vehicle_lights_on" : "notice.vehicle_lights_off";
+                break;
+            case VehicleAsk.Higher or VehicleAsk.Lower when float.IsFinite(mine.Cruise):
+                float metres = Math.Clamp(MathF.Round(mine.Cruise / 100) * 10 + (ask == VehicleAsk.Higher ? 10 : -10), 10, 50);   // the framework's own steps
+                if (VehicleLink.Height(session, mine.Id, metres)) Driver.ShowNotice(Strings.Format("notice.vehicle_height", metres));
+                break;
+            case VehicleAsk.FightAuto or VehicleAsk.FightEvade or VehicleAsk.FightOff when mine.Stance.Length > 0:
+                string stance = ask == VehicleAsk.FightAuto ? "Auto" : ask == VehicleAsk.FightEvade ? "Evade" : "Off";
+                if (VehicleLink.Stance(session, mine.Id, stance)) told = "notice.vehicle_fight_" + stance.ToLowerInvariant();
+                break;
+        }
+        if (told is not null) Driver.ShowNotice(Strings.Get(told));
+    }
+
+    static long s_brakeFrom = long.MinValue;
+    static int s_weigh = -1;
+    static long s_weighAt;
+
+    /// <summary>The second half of raising the anchor with a ramp down: once the ramp is up, within 40 seconds of the press.</summary>
+    static void Weigh(WorldSession session, VehicleSeen mine)
+    {
+        if (s_weigh < 0) return;
+        double waited = (session.World.Tick - s_weighAt) * (double)session.World.TickSeconds;
+        bool ours = s_weigh == mine.Id && mine.AnchorOut && !mine.Destroyed && waited is >= 0 and < 40;
+        if (ours && mine.RampDown) return;
+        s_weigh = -1;
+        if (!ours || !VehicleLink.Anchor(session, mine.Id, drop: false)) return;
+        Counters.Add("vehicle.weigh_after_ramp");
+        Driver.ShowNotice(Strings.Get("notice.vehicle_anchor_up"));
+    }
+
     static void SendHands(WorldSession session, int vehicle, Vector3 steer)
     {
+        if (steer == Vector3.Zero && s_native)   // the hold was the framework's: let that go
+        {
+            s_native = false;
+            VehicleLink.SteerFlight(session, vehicle, Vector3.Zero);
+            return;
+        }
         session.World.Commands.Enqueue(new VehicleHandsCommand(vehicle, steer) { Tick = session.World.Tick });
         Counters.Add(steer == Vector3.Zero ? "vehicle.hands_release" : "vehicle.hands_sent");
     }

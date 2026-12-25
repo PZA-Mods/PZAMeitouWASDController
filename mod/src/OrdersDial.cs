@@ -56,11 +56,31 @@ public static class OrdersDial
     [
         new("vehicle.board", _ => VehicleDrive.BoardOrLeavePressed = true, Available: _ => VehicleDrive.CanBoard && !VehicleDrive.Riding),
         new("vehicle.leave", _ => VehicleDrive.BoardOrLeavePressed = true, Available: _ => VehicleDrive.Riding),
-        new("vehicle.flight", _ => VehicleDrive.FlightModePressed = true, Available: _ => VehicleDrive.Riding && VehicleDrive.Role == RideRole.Driver && VehicleDrive.InAir),
+        new("vehicle.flight", _ => VehicleDrive.Asked = VehicleAsk.Flight, Available: _ => VehicleDrive.Drives && VehicleDrive.InAir),
+        Vehicle("vehicle.anchor", VehicleAsk.Anchor, v => v.Anchors > 0, v => v.AnchorOut),
+        Vehicle("vehicle.ramp", VehicleAsk.Ramp, v => v.Ramps > 0, v => v.RampDown),
     ];
 
-    public static readonly Dial Dial = new("orders", [PadButton.LeftBumper, PadButton.RightBumper], "orders.title", [StancePage, TaskPage, WeaponPage, VehiclePage],
-        ["orders.stances", "orders.tasks", "orders.weapons", "orders.vehicle"]);
+    /// <summary>
+    /// Vehicle settings (0.15.5, VehicleFramework 0.4.0's toolbar for the pad): lights, the flying height a step up or down, and what the crew does
+    /// when attacked (the one set is lit). Dimmed where the vehicle or the framework has none.
+    /// </summary>
+    public static readonly Slice[] VehicleSettingsPage =
+    [
+        Vehicle("vehicle.higher", VehicleAsk.Higher, v => v.Air && v.Cruise < 499),
+        Vehicle("vehicle.fight_auto", VehicleAsk.FightAuto, v => v.Stance.Length > 0, v => v.Stance == "Auto"),
+        Vehicle("vehicle.fight_evade", VehicleAsk.FightEvade, v => v.Stance.Length > 0, v => v.Stance == "Evade"),
+        Vehicle("vehicle.lower", VehicleAsk.Lower, v => v.Air && v.Cruise > 101),
+        Vehicle("vehicle.fight_off", VehicleAsk.FightOff, v => v.Stance.Length > 0, v => v.Stance == "Off"),
+        Vehicle("vehicle.lights", VehicleAsk.Lights, v => v.HasLights, v => !v.LightsOff),
+    ];
+
+    static Slice Vehicle(string key, VehicleAsk ask, Func<VehicleSeen, bool> fits, Func<VehicleSeen, bool>? lit = null) => new(key,
+        _ => VehicleDrive.Asked = ask, Available: _ => VehicleDrive.Drives && fits(VehicleDrive.Mine!),
+        State: lit is null ? null : _ => VehicleDrive.Drives && fits(VehicleDrive.Mine!) ? lit(VehicleDrive.Mine!) : null);
+
+    public static readonly Dial Dial = new("orders", [PadButton.LeftBumper, PadButton.RightBumper], "orders.title", [StancePage, TaskPage, WeaponPage, VehiclePage, VehicleSettingsPage],
+        ["orders.stances", "orders.tasks", "orders.weapons", "orders.vehicle", "orders.vehicle_settings"]);
 
     static Slice Weapon(WeaponPick pick) => new("weapon." + pick.ToString().ToLowerInvariant(), p => PickWeapon(p, pick),
         Available: pick == WeaponPick.Hip ? p => Fighter(p)?.HipWeapon is not null : null,

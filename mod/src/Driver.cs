@@ -1288,6 +1288,7 @@ public static class Driver
     /// (look up and push forward to climb), RT / LT on the pad.</summary>
     static Vector3 SpaceSteer(SessionView session)
     {
+        if (TestHook.Hold is { } held) return new Vector3(held.X, TestHook.HoldUp, held.Y);
         float yaw = session.Camera.Strategy.Yaw - s_lookBack;
         float pitch = Views.Current == View.Normal ? session.Camera.Strategy.Pitch - FlightRules.NormalCameraNeutralPitch : Views.Pitch;
         float vertical = Pad.Last.Connected ? Pad.Last.RightTrigger - Pad.Last.LeftTrigger : 0f;

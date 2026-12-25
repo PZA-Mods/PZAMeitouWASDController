@@ -46,6 +46,10 @@ Copy-Item (Join-Path $here "meitou.json") $stage -Force
 # Optional multiplayer net shim (Meitou 0.27.1-nightly.20261213.4+ / 0.28.0+, code-mod API 9): placed at the staged mod root (for parity)
 # and NOT listed in meitou.json's assemblies; loaded on demand by NetLink only when ModContext.RegisterCommand exists.
 if ($NetMeitouDir -eq "" -and (Test-Path $localProps)) { $NetMeitouDir = ([xml](Get-Content $localProps -Raw)).Project.PropertyGroup.NetMeitouDir }
+# 2026-12-24: with nothing said, the build's own Meitou when it has that API (0.28.0+): 0.15.2 to 0.15.4 were installed without a new shim
+if (-not $NetMeitouDir -and $MeitouDir -match "Meitou-(\d+\.\d+\.\d+)" -and [version]$Matches[1] -ge [version]"0.28.0") { $NetMeitouDir = $MeitouDir }
+Remove-Item (Join-Path $stage "PZAWASDControl.Net.dll") -Force -ErrorAction SilentlyContinue   # never an older build's
+if (-not $NetMeitouDir) { Write-Warning "no PZAWASDControl.Net.dll in this build (multiplayer): pass -NetMeitouDir <Meitou 0.28.0+>" }
 $netProj = Join-Path $here "net\PZAWASDControl.Net.csproj"
 if ($NetMeitouDir -and (Test-Path $netProj)) {
     $NetMeitouDir = [System.IO.Path]::GetFullPath($NetMeitouDir)

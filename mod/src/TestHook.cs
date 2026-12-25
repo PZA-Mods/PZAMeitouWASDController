@@ -23,6 +23,8 @@ public static class TestHook
 
     /// <summary>The test holds W toward this world direction (X, Z); null: no test steering.</summary>
     public static Vector2? Hold { get; private set; }
+    /// <summary>The climb held with it, for a vehicle in the air (0.15.5).</summary>
+    public static float HoldUp;
 
     /// <summary>The held right mouse button forced by "rawright" (null: the real mouse): Look.Frame hands it to CarbineLink.RawRight.</summary>
     public static bool? ForceRight { get; private set; }
@@ -212,8 +214,8 @@ public static class TestHook
             case "on": Driver.On = true; return "on";
             case "off": Driver.On = false; Hold = null; return "off";
             case "fall": Driver.Settings.Ledges = a.Length > 1 && a[1] == "on" ? "Fall" : "Stop"; return "ledges " + Driver.Settings.Ledges + (LedgePatch.Installed ? "" : " (no patch)");
-            case "hold": Hold = Vector2.Normalize(new Vector2(F(1), F(2))); return "hold " + Hold;
-            case "release": Hold = null; return "released";
+            case "hold": Hold = new Vector2(F(1), F(2)) is var hv && hv != Vector2.Zero ? Vector2.Normalize(hv) : hv; HoldUp = a.Length > 3 ? F(3) : 0; return "hold " + Hold + " up " + HoldUp;
+            case "release": Hold = null; HoldUp = 0; return "released";
             // 0.13.0-dev.8 proofs: the right mouse button held (the channel has no mouse buttons): rawright on|off|clear (clear: the real mouse)
             case "rawright":
                 ForceRight = a.Length > 1 && a[1] == "on" ? true : a.Length > 1 && a[1] == "off" ? false : null;
@@ -221,7 +223,15 @@ public static class TestHook
             case "carbine": return $"held {CarbineLink.Held} active {CarbineLink.Active} aimhold {CarbineLink.AimHold} ads {CarbineLink.AdsShare:0.00} view {Views.Current} | {Counters.Prefixed("carbine.")}";
             case "fire": CarbineLink.Clicked(); return "fire asked";
             case "board": VehicleDrive.BoardOrLeavePressed = true; return "board / leave asked";
-            case "vehicle": return $"role {VehicleDrive.Role} riding {VehicleDrive.Riding} canboard {VehicleDrive.CanBoard} | {Counters.Prefixed("vehicle.")} {Counters.Prefixed("skip.")}";
+            case "vehicle": 
+                if (a.Length > 1 && a[1] is ("old" or "new"))   // the 0.15.4 drive (a point 85 off every 0.25 s) against this one
+                {
+                    VehicleRules.s_testAhead = a[1] == "old" ? VehicleRules.GroundFull : null;
+                    VehicleRules.s_testGap = a[1] == "old" ? (long)Math.Round(0.25 / session.World.TickSeconds) : 0;
+                    return "vehicle drive " + a[1];
+                }
+                if (a.Length > 1 && Enum.TryParse<VehicleAsk>(a[1], true, out var va)) VehicleDrive.Asked = va;
+                return $"{VehicleDrive.Mine} | strip pad [{string.Join(" ; ", Prompts.ForVehicle(VehicleDrive.Role, VehicleDrive.Mine, false))}] keys [{string.Join(" ; ", Prompts.ForVehicle(VehicleDrive.Role, VehicleDrive.Mine, true))}] | role {VehicleDrive.Role} riding {VehicleDrive.Riding} canboard {VehicleDrive.CanBoard} | {Counters.Prefixed("vehicle.")} {Counters.Prefixed("skip.")}";
             case "follow": Driver.Settings.CameraFollows = a.Length > 1 && a[1] == "on"; return "camera follows " + Driver.Settings.CameraFollows;
             case "trace": s_trace = a.Length > 1 && a[1] == "on"; return "trace " + s_trace;
             case "goto":
