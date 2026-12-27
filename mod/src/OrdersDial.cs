@@ -50,7 +50,8 @@ public static class OrdersDial
 
     /// <summary>
     /// Vehicles page (2026-12-05, deseven's VehicleFramework through VehicleDrive): BOARD the nearest vehicle with a free seat, LEAVE it, HOVER /
-    /// LAND an air vehicle you drive; each dimmed when it cannot apply (the same asks as Shift+Enter and the jump key).
+    /// LAND an air vehicle you drive; each dimmed when it cannot apply (the same asks as Shift+Enter and the jump key). Last, only with Stobe's
+    /// Foundry 0.30.0 or newer: DETONATE IEDs, picked twice (IedDial).
     /// </summary>
     public static readonly Slice[] VehiclePage =
     [
@@ -59,6 +60,7 @@ public static class OrdersDial
         new("vehicle.flight", _ => VehicleDrive.Asked = VehicleAsk.Flight, Available: _ => VehicleDrive.Drives && VehicleDrive.InAir),
         Vehicle("vehicle.anchor", VehicleAsk.Anchor, v => v.Anchors > 0, v => v.AnchorOut),
         Vehicle("vehicle.ramp", VehicleAsk.Ramp, v => v.Ramps > 0, v => v.RampDown),
+        IedDial.Slice,
     ];
 
     /// <summary>

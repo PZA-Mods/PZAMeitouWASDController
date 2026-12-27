@@ -1094,7 +1094,7 @@ public static class Driver
             TumbleSystem.SetSteered(null);
             WasdApi.Clear();   // holds end, nothing steered is reported
             StickSpeed.Off(session);   // the stick's walk / jog is put back (2026-12-04: V with the stick pushed left the character at a jog)
-            AirCombatLink.Off(); CarbineLink.Off();
+            AirCombatLink.Off(); CarbineLink.Off(); IedDial.Forget();
             VehicleDrive.Reset();
             if (s_followPressed) { s_followPressed = false; FollowMe(session); }
             return;
@@ -1330,7 +1330,7 @@ public static class Driver
         StrafeHost.Forget();
         SquadPaceHost.Forget();
         SpeedProbe.Forget();
-        AirCombatLink.Off(); CarbineLink.Off();
+        AirCombatLink.Off(); CarbineLink.Off(); IedDial.Forget();
         VehicleDrive.NewWorld();
         s_speed = 0; s_speedId = default; s_speedAt = default; s_speedTick = -1;
         s_lastWalkable = null; s_lastWalkableOf = default; s_aheadTries = 0;

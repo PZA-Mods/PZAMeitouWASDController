@@ -116,6 +116,7 @@ public static class AirCombatLink
     static int s_version;
     static MethodInfo? s_manning, s_pose, s_limits, s_aim, s_fire, s_reload, s_chance, s_leave, s_aiming, s_onSpot;
     static MethodInfo? s_behemothRiding, s_behemothWeaponName, s_behemothWeaponNeedsAim, s_behemothFire;
+    static MethodInfo? s_charges, s_detonate, s_carBombIn;
     static PropertyInfo? s_behemothWeaponCountProp;
     static FieldInfo? s_behemothWeaponCountField;
 
@@ -253,7 +254,17 @@ public static class AirCombatLink
         s_behemothWeaponName = t.GetMethod("BehemothWeaponName", flags, [i]);
         s_behemothWeaponNeedsAim = t.GetMethod("BehemothWeaponNeedsAim", flags, [i]);
         s_behemothFire = t.GetMethod("BehemothFire", flags, [i, i, typeof(Vector3)]);
+        // version 10, all three or none: the player's IEDs on command (IedDial)
+        bool ieds = s_version >= 10;
+        s_charges = ieds ? t.GetMethod("CommandCharges", flags, [i.MakeByRefType(), i.MakeByRefType()]) : null;
+        s_detonate = ieds ? t.GetMethod("DetonateCommandCharges", flags, Type.EmptyTypes) : null;
+        s_carBombIn = ieds ? t.GetMethod("CarBombIn", flags, [i]) : null;
         var miss = new List<string>();
+        if (ieds && (s_charges is null || s_detonate is null || s_carBombIn is null))
+        {
+            miss.Add("CommandCharges / DetonateCommandCharges / CarBombIn");
+            s_charges = s_detonate = s_carBombIn = null;
+        }
         if (s_manning is null) miss.Add("Manning");
         if (s_pose is null) miss.Add("MountPose");
         if (s_limits is null) miss.Add("MountLimits");
@@ -276,6 +287,7 @@ public static class AirCombatLink
         s_probeAt = 0;
         s_manning = s_pose = s_limits = s_aim = s_fire = s_reload = s_chance = s_leave = s_aiming = s_onSpot = null;
         s_behemothRiding = s_behemothWeaponName = s_behemothWeaponNeedsAim = s_behemothFire = null;
+        s_charges = s_detonate = s_carBombIn = null;
         s_behemothWeaponCountProp = null;
         s_behemothWeaponCountField = null;
         Missing = "";
@@ -305,6 +317,33 @@ public static class AirCombatLink
         mount = args[1] is int m ? m : 0;
         return mount != 0;
     }
+
+    /// <summary>FoundryApi version 10 or newer is bound: the player's IEDs on command.</summary>
+    public static bool HasCommandCharges
+    {
+        get
+        {
+            Resolve();
+            return s_charges is not null;
+        }
+    }
+
+    /// <summary>The player's charges that <see cref="DetonateCommandCharges"/> would set off; false (and zeros) for none.</summary>
+    public static bool CommandCharges(out int planted, out int carBombs)
+    {
+        (planted, carBombs) = (0, 0);
+        if (!HasCommandCharges) return false;
+        var args = new object?[] { 0, 0 };
+        if (!Call(s_charges, args, false)) return false;
+        (planted, carBombs) = (args[0] is int p ? p : 0, args[1] is int c ? c : 0);
+        return true;
+    }
+
+    /// <summary>Sets them all off at the next tick (IedDial asks the player twice first).</summary>
+    public static bool DetonateCommandCharges() => HasCommandCharges && Call(s_detonate, [], false);
+
+    /// <summary>Whether VehicleFramework vehicle <paramref name="vehicleId"/> carries one of them.</summary>
+    public static bool CarBombIn(int vehicleId) => HasCommandCharges && Call(s_carBombIn, [vehicleId], false);
 
     /// <summary>True when FoundryApi v9+ Behemoth weapon hooks are bound.</summary>
     public static bool HasBehemoth

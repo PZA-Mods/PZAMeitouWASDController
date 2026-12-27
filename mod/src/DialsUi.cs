@@ -118,10 +118,18 @@ public sealed class DialsUi : IUiExtension
     static string ArtName(int slots, bool squad) => squad ? (slots == SquadWheel.SmallRing ? "s8" : "s12")
         : slots switch { <= 3 => "t3", 5 => "t5", 6 => "t6", 9 => "t9", _ => "t8" };
 
+    /// <summary>The scale that keeps a caption with a changing text inside its slice: 1 up to <paramref name="fits"/> letters (a Chinese or
+    /// Japanese character counts as two), smaller past it.</summary>
+    internal static float Shrink(string text, int fits = 14)
+    {
+        int n = text.Sum(ch => ch >= 0x2E80 ? 2 : 1);
+        return n <= fits ? 1 : (float)fits / n;
+    }
+
     /// <summary>A text dial (screens, Orders): the same layout as Dial.Draw.</summary>
     static UiNode? TextDial(UiRect vp, Dial dial, object player)
     {
-        var slices = dial.Pages[Math.Clamp(dial.Page, 0, dial.Pages.Length - 1)];
+        var slices = dial.Slices;
         int slots = slices.Length;
         if (slots == 0) return null;
         var c = new Vector2(vp.Width / 2f, vp.Height / 2f);
@@ -139,18 +147,21 @@ public sealed class DialsUi : IUiExtension
             bool available = sl.Available?.Invoke(player) ?? true;
             var p = SquadWheel.SlotCentre(c, i, slots, radius);
             var colour = i == lit ? SquadWheel.Gold : available ? SquadWheel.Ink : SquadWheel.Seam;
-            root.Children.Add(Text("s" + i, Strings.Get(sl.Key), p.X, p.Y - 9 * s, 1.15f * ts, colour, 160 * ts));
+            string caption = sl.Text(player);
+            root.Children.Add(Text("s" + i, caption, p.X, p.Y - 9 * s, 1.15f * ts * (sl.Label is null ? 1 : Shrink(caption)), colour, 160 * ts));
             if (sl.State?.Invoke(player) is { } on)
                 root.Children.Add(Text("o" + i, Strings.Get(on ? "dial.on" : "dial.off"), p.X, p.Y + 11 * s, 0.9f * ts, on ? SquadWheel.Gold : SquadWheel.Faint, 150 * ts));
+            else if (sl.Sub?.Invoke(player) is { } sub)
+                root.Children.Add(Text("o" + i, sub, p.X, p.Y + 11 * s, 0.9f * ts * Shrink(sub, 17), SquadWheel.Gold, 160 * ts));
         }
-        string title = lit >= 0 && lit < slots ? Strings.Get(slices[lit].Key)
+        string title = lit >= 0 && lit < slots ? slices[lit].Text(player)
             : Strings.Get(dial.PageKeys is { } keys && dial.Page < keys.Length ? keys[dial.Page] : dial.TitleKey);
         root.Children.Add(Text("title", title, c.X, c.Y - 34 * s, 1.35f * ts, lit >= 0 ? SquadWheel.Gold : SquadWheel.Faint, 320 * ts));
         if (lit >= 0 && lit < slots)
         {
             var sl = slices[lit];
             string what = !(sl.Available?.Invoke(player) ?? true) ? Strings.Get("dial.sub_not_now")
-                : sl.State?.Invoke(player) is { } on ? Strings.Get(on ? "dial.sub_turn_off" : "dial.sub_turn_on") : "";
+                : sl.State?.Invoke(player) is { } on ? Strings.Get(on ? "dial.sub_turn_off" : "dial.sub_turn_on") : sl.Sub?.Invoke(player) ?? "";
             if (what.Length > 0) root.Children.Add(Text("what", what, c.X, c.Y - 8 * s, 1.0f * ts, SquadWheel.Faint, 320 * ts));
         }
         else if (dial.Pages.Length > 1)

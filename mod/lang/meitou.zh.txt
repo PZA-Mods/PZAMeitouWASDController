@@ -1,6 +1,6 @@
 # PZA's WASD & Controller Support for Meitou - 简体中文 (zh). MACHINE-DRAFTED (machine-drafted by Claude for PZA, 2026-11-18):
 # not yet checked by a native speaker. Corrections are welcome and will be credited.
-# Only the ledge, jump and field-of-view texts so far; every other text shows in English. Format: key = text (UTF-8).
+# Only the ledge, jump, field-of-view, strafe, fall and IED texts so far; every other text shows in English. Format: key = text (UTF-8).
 
 setting.ledges.label = 边缘
 setting.ledges.hint = 在落差边缘：“停下”让角色停在边缘前 75 厘米（和以前一样）。“掉落”让角色走到边缘，继续推就会翻下去；超过 3 米的坠落会伤到双腿，越高伤得越重（高处坠落会摔断腿）。只有你操控的角色会走下边缘。
@@ -27,3 +27,10 @@ help.7 = 滑翔翼（设置 > 模组，默认开启）：跳起后在空中再�
 setting.strafe.label = 侧移
 setting.strafe.hint = 关：角色照旧转向行走方向。越肩视角：在越肩和第一人称视角中，向侧面或后方推动时角色朝那个方向移动，同时保持面向镜头方向，使用游戏自带的战斗侧步和后退步（双手举起戒备）；此时全速奔跑会降为慢跑。始终：游戏镜头下也一样。战斗中仍由游戏自己的步法处理。
 help.12 = 侧移（设置 > 模组，默认关闭）：选择“越肩视角”时，在越肩和第一人称视角中向侧面或后方推动（W A S D 或摇杆，偏离正前方约 50 度以上），角色会朝那个方向移动，同时一直面向镜头所看的方向，就像战斗中的步法：游戏自带的侧步和后退步，双手举起戒备。再向前推，角色就会像以前一样转向行走方向。侧移时全速奔跑会降为慢跑；停下或向前走时速度恢复。“始终”在游戏镜头下也同样生效。战斗、跳跃、滑翔、飞行或乘坐载具时由游戏自己的移动处理。只有你操控的角色会侧移；这些都不会被保存。
+vehicle.detonate = 引爆炸弹
+vehicle.detonate_again = 再选一次引爆
+vehicle.detonate_sub = 再选一次
+vehicle.detonate_mine = 包括你的载具
+notice.ied_again = 3 秒内在轮盘上再选一次即可引爆。
+notice.ied_mine = 其中一个就在你乘坐的载具里。
+help.13 = 安装 Stobe's Foundry 0.30.0 或更新版本后，轮盘的 VEHICLE 页（LB + RB）会有“引爆炸弹”，并显示等待你下令的炸药数量：你放置的、绑在动物身上的，以及汽车炸弹。人身上穿的炸弹背心和其他派系的炸药绝不包括在内。第一次选择只是待发：该项会要求你再选一次，轮盘也会直接打开这一页。3 秒内再选一次，全部一起爆炸；超过时间则什么也不会发生。如果你乘坐的载具里有炸弹，会显示“包括你的载具”。没有炸药时该项变暗。

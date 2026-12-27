@@ -18,7 +18,19 @@ namespace PZA.WASDControl.Meitou;
 /// <param name="Expect">Called just before the act; returns the check to run a moment later (true = it took), or null when it can't be checked.</param>
 /// <param name="World">The check needs the world to tick (an order, a command); false: the interface changes at once (a screen).</param>
 public sealed record Slice(string Key, Action<object> Act, Func<object, bool>? Available = null, Func<object, bool?>? State = null,
-    Func<object, Func<object, bool>?>? Expect = null, bool World = true);
+    Func<object, Func<object, bool>?>? Expect = null, bool World = true)
+{
+    /// <summary>Whether the slice is on its page at all (null: always); looked at when the dial opens, so nothing moves under the stick. For
+    /// another mod's entry; keep it last on its page.</summary>
+    public Func<bool>? Shown { get; init; }
+    /// <summary>A caption that changes (null: the key's text), and a small line under it (null, or a null answer: none).</summary>
+    public Func<object, string>? Label { get; init; }
+    public Func<object, string?>? Sub { get; init; }
+    /// <summary>The slice waits for a second pick: the dial opens on its page.</summary>
+    public Func<bool>? Armed { get; init; }
+
+    public string Text(object player) => Label?.Invoke(player) ?? Strings.Get(Key);
+}
 
 /// <summary>Angle picking with a margin (rule 6: no flicker between neighbours).</summary>
 public static class DialAim
@@ -72,6 +84,12 @@ public sealed class Dial(string id, PadButton[] buttons, string titleKey, Slice[
     public int Page => _page;
     public int Lit => _lit;
 
+    /// <summary>The page's slices: as they were when the dial opened, or the ones shown now while it is shut.</summary>
+    public Slice[] Slices => (_open ? _shown : null)?[_page] ?? Visible(Pages[_page]);
+    Slice[][]? _shown;
+
+    static Slice[] Visible(Slice[] page) => page.All(x => x.Shown is null) ? page : [.. page.Where(x => x.Shown?.Invoke() ?? true)];
+
     /// <summary>The pad this control tick. Tap: a short press; Open: the dial has the pad (it may have acted on release).</summary>
     public WheelResult Pad(object player, PadState pad, bool mayOpen = true)
     {
@@ -89,7 +107,8 @@ public sealed class Dial(string id, PadButton[] buttons, string titleKey, Slice[
             if (now - _since < HoldMs) return WheelResult.None;
             _open = true;
             _lit = -1;
-            _page = 0;
+            _shown = [.. Pages.Select(Visible)];
+            _page = Math.Max(0, Array.FindIndex(_shown, pg => pg.Any(x => x.Armed?.Invoke() == true)));
             Counters.Add(Id + ".open");
         }
 
@@ -108,7 +127,7 @@ public sealed class Dial(string id, PadButton[] buttons, string titleKey, Slice[
             }
         }
 
-        var slices = Pages[_page];
+        var slices = Slices;
         int slot = DialAim.Slot(pad.Right, slices.Length, _lit);
         if (slot >= 0 && slot != _lit) { _lit = slot; Counters.Add(Id + ".aim"); }
 
@@ -144,7 +163,7 @@ public sealed class Dial(string id, PadButton[] buttons, string titleKey, Slice[
         if (s.Available is { } available && !available(player))
         {
             Counters.Add(key + ".unavailable");
-            Notify(player, Strings.Format("dial.not_now", Strings.Get(s.Key)));
+            Notify(player, Strings.Format("dial.not_now", s.Text(player)));
             return;
         }
         try
@@ -181,7 +200,7 @@ public sealed class Dial(string id, PadButton[] buttons, string titleKey, Slice[
     // ---------------------------------------------------------------- drawing (SquadWheel's helpers and colours)
     internal void Draw(DebugOverlay o, int w, int h, object player)
     {
-        var slices = Pages[_page];
+        var slices = Slices;
         int slots = slices.Length;
         var c = new Vector2(w / 2f, h / 2f);
         float s = h / 1080f, radius = 230 * s, inner = radius - 70 * s, outer = radius + 70 * s, step = MathF.Tau / slots;
@@ -207,18 +226,19 @@ public sealed class Dial(string id, PadButton[] buttons, string titleKey, Slice[
             bool available = sl.Available?.Invoke(player) ?? true;
             var p = SquadWheel.SlotCentre(c, i, slots, radius);
             var colour = i == _lit ? SquadWheel.Gold : available ? SquadWheel.Ink : SquadWheel.Seam;
-            SquadWheel.Centred(o, Strings.Get(sl.Key), p.X, p.Y - 9 * s, colour, 1.05f * s);
+            SquadWheel.Centred(o, sl.Text(player), p.X, p.Y - 9 * s, colour, 1.05f * s);
             if (sl.State?.Invoke(player) is { } on)
                 SquadWheel.Centred(o, Strings.Get(on ? "dial.on" : "dial.off"), p.X, p.Y + 10 * s, on ? SquadWheel.Gold : SquadWheel.Faint, 0.8f * s);
+            else if (sl.Sub?.Invoke(player) is { } sub) SquadWheel.Centred(o, sub, p.X, p.Y + 10 * s, SquadWheel.Gold, 0.8f * s);
         }
 
-        string title = _lit >= 0 ? Strings.Get(slices[_lit].Key) : Strings.Get(pageKeys is { } keys ? keys[_page] : titleKey);
+        string title = _lit >= 0 ? slices[_lit].Text(player) : Strings.Get(pageKeys is { } keys ? keys[_page] : titleKey);
         SquadWheel.Centred(o, title, c.X, c.Y - 34 * s, _lit >= 0 ? SquadWheel.Gold : SquadWheel.Faint, 1.3f * s);
         if (_lit >= 0)
         {
             var sl = slices[_lit];
             string what = !(sl.Available?.Invoke(player) ?? true) ? Strings.Get("dial.sub_not_now")
-                : sl.State?.Invoke(player) is { } on ? Strings.Get(on ? "dial.sub_turn_off" : "dial.sub_turn_on") : "";
+                : sl.State?.Invoke(player) is { } on ? Strings.Get(on ? "dial.sub_turn_off" : "dial.sub_turn_on") : sl.Sub?.Invoke(player) ?? "";
             SquadWheel.Centred(o, what, c.X, c.Y - 8 * s, SquadWheel.Faint, 0.9f * s);
         }
         else if (Pages.Length > 1) SquadWheel.Centred(o, Strings.Format("wheel.page", _page + 1, Pages.Length), c.X, c.Y - 8 * s, SquadWheel.Faint, 0.9f * s);
