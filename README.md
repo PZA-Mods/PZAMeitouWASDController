@@ -1,5 +1,7 @@
 # PZA's WASD & Controller Support for Meitou (beta 0.15.5)
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/V1V52D7I3O)
+
 **Version 0.15.5 (beta, 2026-12-24). Needs Meitou 0.33.0 or newer;** checked on 0.33.0 through 0.44.0, 0.46.2 and 0.47.1, in test runs, not in long play yet.
 
 - **Vehicles (0.15.5):** W A S D and the stick steer a vehicle directly instead of sending it along a planned route, so it keeps its power uphill. Pull back to reverse cars and boats. The dial has a page with lights and crew, and the control strip shows the vehicle's own controls.
