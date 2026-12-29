@@ -67,6 +67,8 @@ public static class Strings
         public const string HardLandingsLabel = "Hard landings";
         public const string HardLandingsHint = "How hard a glider or flight landing is depends on how fast you come down and how fast you are moving: a light one bends the knees, a fast one is a few running steps, a hard one goes onto the hands (from about 3.3 m straight down or 9 m/s along the ground). Knock down: the hardest (from about 5 m straight down or 15 m/s along, e.g. a boosted flight) knock your character over, the way a ledge fall does, and they get up. Stay up: those play the hard landing instead. With PZA's Active Ragdoll the body shows each landing too.";
         public const string JumpLabel = "Jump";
+        public const string ClimbLabel = "Climb walls";
+        public const string ClimbHint = "On: press jump facing a wall 1.1 to 2.5 m high and your character pulls themselves up onto it, or over it when it is thin. Needs both arms and legs, room above, and somewhere to stand. Off: a jump, as before. A test, single player only for now. Climbing idea: Xecular.";
         public const string JumpKeyLabel = "Jump key";
         public const string JumpKeyHint = "The key that jumps (and, in the air, opens or lets go of the glider; in a helicopter, takes off, hovers or lands). Shift+Space (default): plain Space still pauses. Shift+I: plain I still opens the inventory. Ctrl+Shift+U: Shift+U alone stays PZA's Supply Lines' Supply Ledger. The controller's bottom button jumps either way.";
         public const string GliderLabel = "Glider";
@@ -100,6 +102,8 @@ public static class Strings
         ["setting.follow.label"] = En.FollowLabel,
         ["setting.follow.hint"] = En.FollowHint,
         ["setting.jump.label"] = En.JumpLabel,
+        ["setting.climb.label"] = En.ClimbLabel,
+        ["setting.climb.hint"] = En.ClimbHint,
         ["setting.jump.hint"] = En.JumpHint,
         ["setting.jumpkey.label"] = En.JumpKeyLabel,
         ["setting.jumpkey.hint"] = En.JumpKeyHint,
@@ -170,6 +174,12 @@ public static class Strings
         ["log.leap_refused"] = "WASD Control: leap: refused for character {0} ({1}); it jumps in place.",
         ["log.leap_plan"] = "WASD Control: leap: no leap ({0}) past {1:0.0} m.",
         ["log.jump_ask"] = "WASD Control: jump: asked {0} at {1:0.0} m/s, slope {2:0} degrees ({3}).",
+        ["log.climb_start"] = "WASD Control: climb: character {0} takes a wall of {1:0.0} m ({2}).",
+        ["log.climb_done"] = "WASD Control: climb: character {0} is done ({1}), {2:0.0} m up, after {3:0.0} s.",
+        ["log.climb_letgo"] = "WASD Control: climb: character {0} is hit and lets go {1:0.0} m up.",
+        ["log.climb_end"] = "WASD Control: climb: character {0} stops climbing ({1}) after {2:0.0} s.",
+        ["log.climb_refused"] = "WASD Control: climb: refused for character {0} ({1}).",
+        ["log.climb_none"] = "WASD Control: climb: nothing to climb here ({0}): a jump instead.",
         ["log.glide_open"] = "WASD Control: glider: character {0} opens it with {1:0.0} m of air ({2}).",
         ["log.glide_refused"] = "WASD Control: glider: refused for character {0} ({1}).",
         ["log.glide_land"] = "WASD Control: glider: character {0} lands after {1:0.0} s ({2:0.0} m to walkable ground, sinking {3:0.0} m/s).",
@@ -235,6 +245,7 @@ public static class Strings
         ["prompt.win_b"] = "B: close",
         ["prompt.win_stick"] = "Right stick: pointer",
         ["prompt.build_a"] = "A: place",
+        ["prompt.build_pan"] = "Left stick: move the view",
         ["prompt.build_rotate"] = "LB / RB: rotate",
         ["prompt.build_height"] = "D-pad up / down: height",
         ["prompt.build_slope"] = "D-pad left / right: slope",
@@ -280,6 +291,8 @@ public static class Strings
         ["log.pad_unmasked"] = "WASD Control: game controller {0}: {1} quiet again for {2} s: used again.",
         ["notice.pad_never_idle"] = "Controller {0} is not used: it never reads idle ({1}). Start Meitou through Steam, or unplug it and plug it in again",
         ["notice.pad_steam_desktop"] = "Controller: Steam did not start the game, so Steam may send this pad's presses as keys. Start Meitou through Steam, or unplug the pad",
+        ["log.build_pan_on"] = "WASD Control: build mode is open: W A S D and the left stick move the view, your character stays put.",
+        ["log.build_pan_off"] = "WASD Control: build mode is closed: W A S D and the left stick steer your character again.",
         ["log.keys_not_moves"] = "WASD Control: {0} held but no move reaches the game (held with it: {1}); another program or a held key may have the keyboard.",
         ["notice.pad_masked"] ="Controller: {0} press by themselves (no Steam Input?): ignored, the rest of the pad works",
         ["notice.pad_dropped"] = "Controller {0} presses buttons by itself: ignored. Start Meitou through Steam for a Switch Pro controller",
@@ -351,6 +364,8 @@ public static class Strings
         ["help.5"] = "The Keys tab changes the mod's keys. JUMPKEY jumps (Settings > Mods > Jump key: Shift+Space, Shift+I or Ctrl+Shift+U; Shift+U is PZA's Supply Lines' Supply Ledger); Shift+F orders the rest of your active squad to follow you (press again to stop following). Sneak and walk / run speed stay the game's own keys (by default Numpad 4 and Numpad 6; your own bindings in the game's controls are kept); on a controller, L3 sneaks and how far you push the left stick picks walk, jog or run. Recommended with it: PZA's SlowMo for Meitou (its slow motion, kill cam and window; the D-pad and the dials then go through it). PZA's WASD & Controller Support is by PZA, inspired by Direct Control for Kenshi (smokefoolius).",
         ["help.12"] = "Strafe (Settings > Mods, Off by default): with Shoulder view, in the over-the-shoulder and first-person views a push to the side or back (W A S D or the stick, more than about 50 degrees off straight ahead) walks that way while your character keeps facing where the camera looks, like footwork in a fight: the game's own side steps and back steps, arms up in a guard. Push ahead again and it turns to its walk as before. While you strafe a full run slows to a jog; your speed comes back when you stop or walk ahead. Always does the same with the game's camera. In a fight, jumping, gliding, flying or in a vehicle the game's own movement plays. Only the character you steer strafes; nothing about it is saved. Aiming the Scrap Carbine in the close views (right mouse or LT held, or for a second after a shot) always keeps your character facing the crosshair and walking where you push, even with Strafe Off; a shot never leaves behind or beside your character (it waits a moment for the turn). With the Scrap Carbine out in the normal camera, holding the right mouse button switches to the over-the-shoulder view down the sights while you hold it, and back when you let go; left click fires.",
         ["help.13"] = "With Stobe's Foundry 0.30.0 or newer, the dial's VEHICLE page (LB + RB) has DETONATE IEDs with the number of your charges that wait for your command: the ones you planted or strapped to an animal, and car bombs. Vests worn by people and other factions' charges are never among them. The first pick only arms it: the entry then asks you to pick it again, and the dial opens on that page. Pick it a second time within 3 seconds and they all go off together; wait longer and nothing happens. When the vehicle you sit in carries one, it says YOUR VEHICLE TOO. Dimmed when you have none.",
+        ["help.14"] = "Build mode: W A S D or the left stick moves the view, not your character, so you can look around while you place things. It is the game's own camera (zoom and turn as usual); the over-the-shoulder and first-person views wait. When build mode closes, the camera goes back to your character and the view you had comes back.",
+        ["help.15"] = "Climbing (Settings > Mods, on by default): press jump (JUMPKEY or the bottom button) facing a wall 1.1 to 2.5 m high, within 1.5 m of it. Your character grabs the edge, pulls up and stands on top; over a thin wall they drop down on the far side (3 m at most). Where there is no room above or nowhere to stand it is a jump, as before. Both arms and legs must work. A hit before they are over the edge makes them let go. Single player only for now. The idea, and how a climb should look, come from Xecular; the code and movements are PZA's own.",
         ["pad.1"] = "Left stick: move (relative to the camera); light push walk, medium jog, full run",
         ["pad.2"] = "Left stick click (L3): sneak on / off. Right stick click (R3) during a jump: dive (a ragdoll, GTA style)",
         ["pad.3"] = "Right stick: look around / turn the camera",
@@ -363,7 +378,7 @@ public static class Strings
         ["pad.9"] = "LB / L: tap previous squad member; hold for the screens dial (map, inventory, character, squads, build, crafting, tech, faction, hide UI; right stick aims, let go to open, B cancels); with the UI hidden LB brings it back",
         ["pad.10"] = "RB / R: tap next squad member; hold for the squad wheel (right stick aims, let go to take control; top: everyone; bottom: squad pace; left: follow me; B cancels); LT + RB: PZA's CATS called strikes, when installed",
         ["pad.19"] = "LB + RB together (L + R): hold for the orders dial (stances lit when on; D-pad left / right: the tasks and weapons pages; right stick aims, let go to pick, B cancels)",
-        ["pad.20"] = "In build mode: A places at the pointer (right stick); LB / RB rotate; D-pad up / down height, left / right slope; LT + D-pad up / down the floor; X undo; Y confirm; B drops the held building (with none held it closes build mode)",
+        ["pad.20"] = "In build mode: the left stick moves the view; A places at the pointer (right stick); LB / RB rotate; D-pad up / down height, left / right slope; LT + D-pad up / down the floor; X undo; Y confirm; B drops the held building (with none held it closes build mode)",
         ["pad.11"] = "LT / ZL (hold): highlight; with RT / ZR: loot / steal; with the right button: stop",
         ["pad.12"] = "RT / ZR: interact (a right click: attacks a hostile, talks to a friend, loots); hold for the menu, aim, let go to pick",
         ["pad.13"] = "LT + right button / ZL + A (Switch): stop",

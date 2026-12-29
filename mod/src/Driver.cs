@@ -131,11 +131,21 @@ public static class Driver
         if (shift && !ctrl && !alt && input.WasPressed(Key.T) && FlightOn) s_flightPressed = true;
         s_flightShiftHeld = shift && !ctrl && !alt;
         bool shoulder = plain && input.WasPressed(Keys.Of(KeyAction.Shoulder)), first = plain && input.WasPressed(Keys.Of(KeyAction.First));
-        if (shoulder || first) Views.Set(Views.Next(Views.Current, new ViewInput(shoulder, first)), ShowNotice);
+        if ((shoulder || first) && !BuildPan.On) Views.Set(Views.Next(Views.Current, new ViewInput(shoulder, first)), ShowNotice);
 
         if (sv is not null && sv.Camera.IsFree)
         {
             Counters.Add("skip.free_camera");
+            return;
+        }
+
+        BuildPan.Note();
+        if (BuildPan.On)
+        {
+            // Build mode (0.15.7): W A S D and the left stick move Meitou's own camera; the character is not steered (BuildPan)
+            s_padSteering = false;
+            if (editing) ClearMoves(state);   // typed letters never pan
+            if (sv is not null && pad.Connected) ApplyPad(pad, sv, state);
             return;
         }
 
@@ -144,14 +154,19 @@ public static class Driver
         s_intent = new Vector2(right, fwd);   // typing W A S D never steers
         if (!editing) KeysWithoutMoves(input, s_intent != Vector2.Zero, ctrl, alt, shift);
 
+        ClearMoves(state);
+        if (sv is null) return;   // no world yet (the title screen, the offline check)
+        if (pad.Connected) ApplyPad(pad, sv, state);
+        Look.Turn(sv, state);
+    }
+
+    /// <summary>Takes the four camera moves out of this tick.</summary>
+    static void ClearMoves(ActionState state)
+    {
         foreach (var a in MoveActions)
         {
             if (state.Held(a) || state.Pressed(a) || state.Released(a)) Access.SetAction(state, a, false, false, false);
         }
-
-        if (sv is null) return;   // no world yet (the title screen, the offline check)
-        if (pad.Connected) ApplyPad(pad, sv, state);
-        Look.Turn(sv, state);
     }
 
     /// <summary>Control ticks in a row with a W A S D key down and no move action held (KeysWithoutMoves).</summary>
@@ -197,7 +212,7 @@ public static class Driver
     static void ApplyPad(PadState pad, SessionView session, ActionState state)
     {
         float dt = PadSeconds();
-        if (s_intent == Vector2.Zero && pad.Left != Vector2.Zero)
+        if (!BuildPan.On && s_intent == Vector2.Zero && pad.Left != Vector2.Zero)
         {
             s_intent = pad.Left;
             s_stickPush = Math.Min(1, pad.Left.Length());
@@ -252,6 +267,7 @@ public static class Driver
         // Build mode (0.10.1): the bumpers rotate, the D-pad sets height and slope (LT + D-pad: the floor), X undoes, Y confirms (BuildPad)
         if (BuildPad.Step(Player!, pad))
         {
+            if (!s_pzaWindowTop) BuildPan.Stick(pad.Left, state);   // the left stick moves the view
             PadClicks();
             PadControlTick(rig, state);
             return;
@@ -976,10 +992,15 @@ public static class Driver
         WasdApi.Apply();   // another mod's SetNormalView, on the host thread
         var session = Player is not null ? Access.View(Player) : null;
         FlightVisual.Sync(host, session?.LocalWorld, s_controlled);
+        ClimbPose.SyncFrame(session);
         {
             // WasdApi.Flight answers "Glide" while the steered character glides (LEAF's wings take the cruise pose, 2026-11-29)
-            bool gliding = session is not null && s_controlled is { } gid && session.IsGliding(gid);
-            WasdApi.PublishGlide(gliding ? s_controlled : null, gliding && session!.LocalWorld is { } gw ? GlideSystem.Now(gw) : null);
+            if (session?.LocalWorld is { } gw)
+            {
+                bool gliding = s_controlled is { } gid && GlideSystem.Gliding(gw, gid);
+                WasdApi.PublishGlide(gliding ? s_controlled : null, gliding ? GlideSystem.Now(gw) : null);
+            }
+            else WasdApi.PublishJoined(s_controlled, session?.ServerView);
         }
         ViewLens.FreeCamera = session is not null && session.Camera.IsFree;
         float flightFov = On ? FlightVisual.FovKickDeg : 0f;
@@ -991,7 +1012,7 @@ public static class Driver
         }
         // before every early way out below: a frame that hands the camera to someone else still needs its ceiling (0.13.8)
         RoofsIndoors.Frame(host, !RoofsIndoors.TestOff && RoofsIndoors.Wanted(On, Views.Current, Settings.RoofsIndoors),
-            aside: session.Camera.IsFree || CameraFlick.Api.ShotBusy() || Access.PhotoModeActive(session.Camera) || s_controlled is null || ConversationPad.Open(session));
+            aside: session.Camera.IsFree || CameraFlick.Api.ShotBusy() || Access.PhotoModeActive(session.Camera) || s_controlled is null || ConversationPad.Open(session) || BuildPan.On);
         if (Views.Current == View.Normal)
         {
             if (flightFov > 0.05f && !ViewLens.FreeCamera && !CameraFlick.Api.ShotBusy())
@@ -1009,6 +1030,13 @@ public static class Driver
         {
             ViewLens.Release("conversation");
             Counters.Add("view.skip_conversation");
+            return;
+        }
+        // build mode (0.15.7): Meitou's normal camera, moved with W A S D / the left stick (BuildPan); the view comes back when it closes
+        if (BuildPan.On)
+        {
+            ViewLens.Release("build mode");
+            Counters.Add("view.skip_build");
             return;
         }
         // a PZA's Director's Kit shot (kill cam, called shot) owns the camera and lens while it plays (agreed with the Kit, 2026-11-21: the
@@ -1086,7 +1114,12 @@ public static class Driver
     {
         if (Player is null || !ReferenceEquals(Access.RawSession(Player), session.Raw)) return;
         if (s_worlds.IsNew(session.LocalWorld ?? session.Raw)) NewWorld();
-        if (session.Local is { } testWs && TestHook.Live) TestHook.Tick(testWs, session.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Selected && c.IsPlayer));   // headless tests only
+        if (TestHook.Live)   // headless tests only
+        {
+            var testLead = session.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Selected && c.IsPlayer);
+            if (session.Local is { } testWs) TestHook.Tick(testWs, testLead);
+            else TestHook.TickJoined(session, testLead);
+        }
         if (Player is { } p0)   // menus while the interface is hidden (UiPeek), WASD Control on or off; never fight Photo Mode
             UiPeek.Tick(p0, Access.ContextMenuOpen(p0) || Look.WindowOpen(p0) || ConversationPad.Open(session), Access.PhotoModeActive(session.Camera));
         if (!On)
@@ -1124,9 +1157,12 @@ public static class Driver
                 Counters.Add("skip.manning_gun");
                 return;
             }
+        }
+        {
             // in a vehicle of deseven's VehicleFramework (VehicleDrive, 2026-12-05): the driver steers it with W A S D / the stick by rationed move
-            // orders, a passenger sends nothing (a move order would put them out); no walk, jump or tumble of our own
-            if (lead is not null && VehicleDrive.Tick(localWs, lead, apiHeld ? Vector2.Zero : WorldDirection(session), apiHeld ? Vector3.Zero : SpaceSteer(session), ref s_jumpPressed))
+            // orders, a passenger sends nothing (a move order would put them out); no walk, jump or tumble of our own.
+            // In a joined game too (0.16.0-mp.1), where the server's framework sends its vehicles
+            if (lead is not null && VehicleDrive.Tick(session, lead, apiHeld ? Vector2.Zero : WorldDirection(session), apiHeld ? Vector3.Zero : SpaceSteer(session), ref s_jumpPressed))
             {
                 s_jumpBuffered = false;
                 s_moving = null;   // the vehicle's stop is VehicleDrive's: StopIfMoving must not stop the driver again
@@ -1198,6 +1234,15 @@ public static class Driver
         if (session.IsGliding(lead.Id))
         {
             Glide(session, lead);
+            return;
+        }
+        if (session.IsClimbing(lead.Id))   // the climb carries the character: no steering, no jump until it stands
+        {
+            s_jumpPressed = false;
+            s_jumpBuffered = false;
+            s_climbWait = 0;
+            FollowLead(lead.Id);
+            ForgetStuck();
             return;
         }
         if (s_glideSent >= 0 && session.Tick - s_glideSent > GlideAskTicks) s_glideSent = -1;
@@ -1323,7 +1368,7 @@ public static class Driver
         s_intent = default; s_orderTick = long.MinValue; s_moving = null; s_controlled = null; s_stickPush = 0; s_padSteering = false;
         s_takePressed = false; s_followPressed = false; s_followLeader = null; s_lookBack = 0;
         s_reattachedSeen = 0; s_tumbleAskedUntil = long.MinValue; s_waitSince = -1; s_waitLogged = 0;
-        s_jumpPressed = false; s_lipSince = -1; s_jumpBuffered = false; s_glideSent = -1; s_glideSteer = default; s_glideDive = false;
+        s_jumpPressed = false; s_climbWait = 0; s_lipSince = -1; s_jumpBuffered = false; s_glideSent = -1; s_glideSteer = default; s_glideDive = false;
         s_flightPressed = false; s_flightShiftHeld = false; s_flightSent = -1; s_flightSteer = default; s_flightBoost = false;
         FlightVisual.Reset();
         StickSpeed.Forget();
@@ -1542,6 +1587,7 @@ public static class Driver
     static void FollowLead(CharacterId id, string counter = "follow.set")
     {
         if (!Settings.CameraFollows || Player is null) return;
+        if (BuildPan.On) return;   // the builder moves the view; it follows again once build mode closes
         if (Access.CameraFlightActive()) return;
         if (Access.GetFollow(Player) == id) return;
         if (Access.TryFlyTo(Player, id))
@@ -1659,6 +1705,39 @@ public static class Driver
             return (ctrl ? "Ctrl+Shift+" : "Shift+") + letter;
         }
     }
+    /// <summary>Climbing is on: the setting, off unless the player turns it on (2026-12-27, a test).</summary>
+    public static bool ClimbOn => Settings.Climb == "On";
+
+    /// <summary>The ticks the jump key waits for the walls ahead to be read, and at most (half a second), before it jumps as usual.</summary>
+    static int s_climbWait;
+    const int ClimbWaitMost = 15;
+
+    /// <summary>The jump key in front of a wall of 1.1 to 2.5 m with somewhere to stand: a pull-up instead of a jump (ClimbSystem looks again and
+    /// decides). False: no climb here, the jump goes on as before. In a joined game the walls are the server's: SendJump asks it.</summary>
+    static bool Climb(SessionView session, CharacterSnapshot lead, Vector2 facing)
+    {
+        if (!ClimbOn || session.LocalWorld is not { } world) return false;
+        var plan = ClimbSystem.Look(world, lead.Position, facing, out string why);
+        if (plan is null && why == "unread" && s_climbWait < ClimbWaitMost)
+        {
+            s_climbWait++;
+            s_jumpBuffered = true;   // the press is asked again next tick
+            Counters.Add("climb.wait_unread");
+            return true;
+        }
+        s_climbWait = 0;
+        if (plan is null)
+        {
+            Counters.Add("climb.look." + why);
+            if (why != "no_wall") Log.Line(Strings.Format("log.climb_none", why));
+            return false;
+        }
+        StopIfMoving(session, "climb");
+        session.Enqueue(new ClimbCommand(lead.Id, facing) { Tick = session.Tick, Steered = true });
+        Counters.Add("climb.asked");
+        return true;
+    }
+
     /// <summary>How far ahead and behind the jump reads the slope, world units (1 m).</summary>
     const float JumpSlopeReach = 10f;
 
@@ -1673,6 +1752,7 @@ public static class Driver
         var facing = JumpRules.Facing(lead.Yaw);
         bool pushed = s_intent != Vector2.Zero || TestHook.Hold is not null || TestHook.PushOnce;
         TestHook.PushOnce = false;
+        if (Climb(session, lead, facing)) return;
         float slope = 0;
         bool clear = false;
         if (surface is not null)
@@ -1737,11 +1817,24 @@ public static class Driver
         var clip = JumpRules.Choose(pushed, clear, slope, s_speed, out string why);
         if (why.Length > 0) Counters.Add("jump.choose." + why);
         Log.Line(Strings.Format("log.jump_ask", JumpRules.Name(clip), s_speed / 10f, slope, why.Length > 0 ? why : "-"));
-        if (clip == JumpClip.None) return;
+        if (clip == JumpClip.None && !AsksClimb(session)) return;
 
-        if (!JumpRules.Stride(clip)) StopIfMoving(session, "jump");
-        session.Enqueue(new JumpCommand(lead.Id, clip, pushed) { Tick = session.Tick, Steered = true });   // pushed: the quick start (JumpRules.From)
-        Counters.Add("jump.asked");
+        if (clip != JumpClip.None && !JumpRules.Stride(clip)) StopIfMoving(session, "jump");
+        SendJump(session, lead, facing, clip, pushed, null);   // pushed: the quick start (JumpRules.From)
+    }
+
+    /// <summary>In a joined game with climbing on, the server is asked for a wall with every jump (it alone knows the buildings).</summary>
+    static bool AsksClimb(SessionView session) => session.Joined && ClimbOn;
+
+    static void SendJump(SessionView session, CharacterSnapshot lead, Vector2 facing, JumpClip clip, bool quick, Vector3? land)
+    {
+        if (AsksClimb(session))
+        {
+            session.Enqueue(new ClimbCommand(lead.Id, facing) { Tick = session.Tick, Steered = true, Remote = true, Else = clip, ElseQuick = quick, ElseLand = land });
+            Counters.Add("climb.asked_server");
+        }
+        else session.Enqueue(new JumpCommand(lead.Id, clip, quick) { Tick = session.Tick, Steered = true, Land = land });
+        if (clip != JumpClip.None) Counters.Add("jump.asked");
     }
 
     /// <summary>The planned leap's landing from <paramref name="feet"/> along <paramref name="facing"/> past an obstacle
@@ -1750,7 +1843,7 @@ public static class Driver
     /// walkway, off the mesh, were rushed back along the old goal by Meitou.</remarks>
     /// <summary>Real floor under (x, z) at height y (Meitou's FloorNear gives the spot itself only then; headless run 2026-11-21: a landing the
     /// walkable test passed lay 2.2 m from any navmesh face).</summary>
-    static bool OnFloor(IWalkability walk, float x, float z, float y) =>
+    internal static bool OnFloor(IWalkability walk, float x, float z, float y) =>
         walk.FloorNear(x, z, y, 2f) is { } f && MathF.Abs(f.X - x) < 0.5f && MathF.Abs(f.Z - z) < 0.5f;
 
     static Vector3? PlanLeap(IWalkability walk, Vector3 feet, Vector2 facing, float past)
@@ -1766,9 +1859,8 @@ public static class Driver
     static void SendLeap(SessionView session, CharacterSnapshot lead, Vector3 land)
     {
         StopIfMoving(session, "leap");
-        session.Enqueue(new JumpCommand(lead.Id, JumpClip.Forward, true) { Tick = session.Tick, Land = land, Steered = true });
+        SendJump(session, lead, JumpRules.Facing(lead.Yaw), JumpClip.Forward, true, land);
         Counters.Add("leap.asked");
-        Counters.Add("jump.asked");
     }
 
     /// <summary>Where and since which tick the pushed walker has not moved (UnstickRules); null: not tracking (released, jumping).</summary>

@@ -1,5 +1,5 @@
 // PZA's WASD & Controller Support for Meitou: multiplayer net shim. Author: PZA. Licence: GPLv3 or later.
-// Registers all 9 WASD commands + PzaAdminCommand with seat-ownership allow checks, plus the compact "wasd" snapshot extra.
+// Registers all WASD commands + PzaAdminCommand with seat-ownership allow checks, plus the compact "wasd" snapshot extra.
 using System.IO;
 using Meitou.Modding;
 using Meitou.Simulation;
@@ -13,10 +13,11 @@ public static class NetHook
     public static string Register(ModContext ctx)
     {
         ctx.RegisterCommand("jump", Codec.Of<JumpCommand>(Wire.WriteJump, Wire.ReadJump), (w, c) => Owns(w, c, c.Id));
+        ctx.RegisterCommand("climb", Codec.Of<ClimbCommand>(Wire.WriteClimb, Wire.ReadClimb), (w, c) => Owns(w, c, c.Id));
         ctx.RegisterCommand("glide", Codec.Of<GlideCommand>(Wire.WriteGlide, Wire.ReadGlide), (w, c) => Owns(w, c, c.Id));
         ctx.RegisterCommand("flight", Codec.Of<FlightCommand>(Wire.WriteFlight, Wire.ReadFlight), (w, c) => Owns(w, c, c.Id));
         ctx.RegisterCommand("tumble", Codec.Of<TumbleCommand>(Wire.WriteTumble, Wire.ReadTumble), (w, c) => Owns(w, c, c.Id));
-        ctx.RegisterCommand("vehicle_hands", Codec.Of<VehicleHandsCommand>(Wire.WriteVehicleHands, Wire.ReadVehicleHands), (_, _) => true);
+        ctx.RegisterCommand("vehicle_hands", Codec.Of<VehicleHandsCommand>(Wire.WriteVehicleHands, Wire.ReadVehicleHands), (w, c) => Drives(w, c, c.Vehicle));
         ctx.RegisterCommand("weapon_pick", Codec.Of<WeaponPickCommand>(Wire.WriteWeaponPick, Wire.ReadWeaponPick), (w, c) => Owns(w, c, c.Id));
         ctx.RegisterCommand("squadpace", Codec.Of<SquadPaceCommand>(Wire.WritePace, Wire.ReadPace), (w, c) => Owns(w, c, c.Id));
         ctx.RegisterCommand("strafe", Codec.Of<StrafeCommand>(Wire.WriteStrafe, Wire.ReadStrafe), (w, c) => Owns(w, c, c.Id));
@@ -32,7 +33,7 @@ public static class NetHook
             catch { return "server"; }
         };
         Admin.Reply = static (w, c, text) => w.Post(c, text);
-        return "on (9 WASD commands with seat checks, admin command, \"wasd\" snapshot extra)";
+        return "on (11 WASD commands with seat checks, admin command, \"wasd\" snapshot extra)";
     }
 
     static bool Owns(World w, SimCommand c, CharacterId id)
@@ -46,6 +47,13 @@ public static class NetHook
                 && w.Characters.Cold(slot) is { } cold
                 && cold.Faction == f.Index;
         }
+        catch { return false; }
+    }
+
+    /// <summary>A steer is taken only from the player whose character sits at that vehicle's controls.</summary>
+    static bool Drives(World w, SimCommand c, int vehicle)
+    {
+        try { return VehicleLink.DriverOf(w, vehicle) is { IsNone: false } driver && Owns(w, c, driver); }
         catch { return false; }
     }
 

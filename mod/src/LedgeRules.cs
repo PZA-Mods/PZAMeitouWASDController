@@ -287,6 +287,22 @@ public sealed class TumbleTracker
     /// hillside dropped 4 m/s and more with the body on the ground, and it counted as a fall).</summary>
     public float AirDrop { get; private set; }
     bool _wasAloft;
+    /// <summary>
+    /// Set by Step: the body has just hit the ground after falling (user and Discord, Vinty, 2026-12-28: the damage came only once the body lay
+    /// still, "feels kinda janky"). The caller hurts it for AirDrop now and calls <see cref="Took"/>; a tumble may land several times.
+    /// </summary>
+    public bool Landed { get; private set; }
+    /// <summary>The highest the body was since the tumble started or last landed (world units).</summary>
+    public float Top { get; private set; }
+
+    /// <summary>The caller dealt with this landing (or the end): the next fall is counted from here.</summary>
+    public void Took()
+    {
+        Landed = false;
+        AirDrop = 0;
+        Top = _last.Y;
+    }
+
     Vector3 _last;
     /// <summary>Nudges given this tumble (MaxNudges at most).</summary>
     public int Nudges { get; private set; }
@@ -323,7 +339,7 @@ public sealed class TumbleTracker
         if (!float.IsFinite(at.X) || !float.IsFinite(at.Y) || !float.IsFinite(at.Z)) { why = "bad_height"; return false; }
 
         (Active, StartY, Elapsed, _still, _wasWhole, _last, Nudges, WantsNudge, MaxDownSpeed) = (true, at.Y, 0, 0, false, at, 0, false, 0);
-        AirDrop = 0;
+        (AirDrop, Top, Landed) = (0, at.Y, false);
         _wasAloft = false;
         why = "started";
         return true;
@@ -344,6 +360,7 @@ public sealed class TumbleTracker
         }
 
         Elapsed += dt;
+        Landed = false;
         if (!float.IsFinite(at.X) || !float.IsFinite(at.Y) || !float.IsFinite(at.Z)) return End(TumbleEnd.BadReading, 0);
 
         _wasWhole |= whole;
@@ -356,7 +373,10 @@ public sealed class TumbleTracker
             float down = (_last.Y - at.Y) / dt;
             MaxDownSpeed = MathF.Max(MaxDownSpeed, down);
             if (down >= LedgeRules.FallingSpeed && (aloft || _wasAloft)) AirDrop += _last.Y - at.Y;   // falling through the air, not rolling down a slope
+            // down and no longer falling. In the air a stop is no landing: Meitou froze the body, or it brushed something and falls on
+            Landed = AirDrop > 0 && !aloft && down < LedgeRules.FallingSpeed;
         }
+        Top = MathF.Max(Top, at.Y);
         _wasAloft = aloft;
         _last = at;
         _still = _wasWhole && speed < LedgeRules.RestSpeed ? _still + dt : 0;

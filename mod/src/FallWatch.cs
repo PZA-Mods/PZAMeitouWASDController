@@ -138,6 +138,7 @@ public sealed class FallWatchSystem(PopulationData data, IRagdollState? ragdolls
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
         if (!TestHook.Live) return;
+        TestHook.TickServer(world);
         foreach (var c in commands)
         {
             if (c is TestPlaceCommand p && world.Characters.TryResolveNext(p.Id, out int ps))
@@ -182,17 +183,11 @@ public sealed class FallWatchSystem(PopulationData data, IRagdollState? ragdolls
         foreach (int slot in _done) _falls.Remove(slot);
     }
 
-    /// <summary>One tick of one fall; true when it is over and its cooldown has run out.</summary>
+    /// <summary>One tick of one fall; true when it is over. Each landing hurts as it happens, by the height since the last one.</summary>
     bool Step(World world, int slot, Fall fall, Vector3 from, float dt)
     {
         var table = world.Characters;
         var tracker = fall.Tracker;
-        if (!tracker.Active)
-        {
-            tracker.Step(dt, default, false);   // the cooldown
-            return tracker.CooldownLeft <= 0;
-        }
-
         if (!table.TryResolveNext(fall.Id, out int at) || at != slot || table.Cold(slot) is not { } cold || !Mine(cold, fall.Id))
         {
             Counters.Add("fall.aborted");   // gone, a player's own dead, picked up, in a bed or cage, or taken over by TumbleSystem
@@ -207,34 +202,30 @@ public sealed class FallWatchSystem(PopulationData data, IRagdollState? ragdolls
         }
 
         float above = TumbleSystem.AboveGround(world, combat, now);
-        var (end, drop) = tracker.Step(dt, now, ragdolls!.WasWhole(fall.Id), above);
+        var (end, _) = tracker.Step(dt, now, ragdolls!.WasWhole(fall.Id), above);
         bool ended = end is TumbleEnd.Rest or TumbleEnd.Timeout;
-        if (Driver.Settings.NpcBurst && !cold.IsPlayer && tracker.AirDrop >= LedgeRules.BurstHeight && (ended || end == TumbleEnd.None))
-        {
-            float fell = LedgeRules.DamageHeight(TumbleSystem.GroundDrop(combat, tracker.StartY, now, MathF.Max(0, tracker.StartY - now.Y)), tracker.AirDrop);
-            if (LedgeRules.Bursts(fell, (from.Y - now.Y) / dt, above, ended))
-            {
-                Burst(cold, fall.Id, fell);
-                return true;
-            }
-        }
         if (tracker.WantsNudge) tracker.Nudged();   // waits, never pushes: these bodies are Meitou's
-        if (end == TumbleEnd.None) return false;
+        if (end != TumbleEnd.None) Counters.Add("fall.end." + end.ToString().ToLowerInvariant());
+        if (!tracker.Landed && !(ended && tracker.AirDrop > 0)) return end != TumbleEnd.None;
 
-        Counters.Add("fall.end." + end.ToString().ToLowerInvariant());
-        if (!ended || !Driver.Settings.NpcFalls) return false;
-        float height = LedgeRules.DamageHeight(TumbleSystem.GroundDrop(combat, tracker.StartY, now, drop), tracker.AirDrop);
+        float height = TumbleSystem.TakeFall(combat, tracker, now);
+        if (Driver.Settings.NpcBurst && !cold.IsPlayer && LedgeRules.Bursts(height, (from.Y - now.Y) / dt, above, ended))
+        {
+            Burst(cold, fall.Id, height);
+            return true;
+        }
+        if (!Driver.Settings.NpcFalls) return end != TumbleEnd.None;
         if (height <= LedgeRules.SafeDrop)
         {
             Counters.Add("fall.safe");
-            return false;
+            return end != TumbleEnd.None;
         }
 
         string hurt = FallDamage.Apply(world, data, cold, slot, height, Driver.Settings.FallLimbLoss, corpse: !cold.IsPlayer);
         _hurt++;
         Counters.Add("fall.hurt");
         Log.Line(Strings.Format("log.fall_hurt", fall.Id.Slot, height / 10f, hurt, tracker.MaxDownSpeed / 10f));
-        return false;   // kept for the cooldown
+        return end != TumbleEnd.None;
     }
 
     /// <summary>Kills an NPC and marks its body to burst: Meitou's body step does the rest on the next tick. Only a dead body is looked at there

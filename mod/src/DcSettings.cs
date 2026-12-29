@@ -62,6 +62,9 @@ public sealed class DcSettings
     [Setting(Strings.En.JumpLabel, Hint = Strings.En.JumpHint, Options = ["On", "Off"])]
     public string Jump { get; set; } = "On";
 
+    [Setting(Strings.En.ClimbLabel, Hint = Strings.En.ClimbHint, Options = ["On", "Off"])]
+    public string Climb { get; set; } = "On";
+
     /// <summary>The jump's key (user 2026-12-10: "Shift+U conflicts with our SupplyLines mod", whose Supply Ledger is Shift+U): Shift+I (the
     /// one Shift+letter no PZA mod and no Direct Control key uses; the game's inventory toggle is skipped for it, plain I still opens the
     /// inventory) or Ctrl+Shift+U (the user's own idea). Shift+Space (the user, 2026-12-10: "What if we could do Shift+Spacebar without

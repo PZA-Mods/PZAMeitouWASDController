@@ -63,6 +63,9 @@ public sealed class WasdControlMod : IMod
             // the planned leap's flight (prototype): at the very end, after the root motion it overrides (LeapSystem)
             context.AddSystem("leap", _ => new LeapSystem(), SystemAnchor.End);
         }
+        // climbing (2026-12-27): the pull-up over a wall; at the very end too, for the same reason
+        Log.Line("WASD Control: " + ClimbPose.Register(context));
+        context.AddSystem("climb", b => new ClimbSystem(b.Find<global::Meitou.Simulation.Combat.CombatSystem>()), SystemAnchor.End);
         // the glider: at the very end too, after the leap, so its place is the last written
         context.AddSystem("glide", b => new GlideSystem(b.Find<global::Meitou.Simulation.Combat.CombatSystem>()), SystemAnchor.End);
         // controlled 3D flight: at SystemAnchor.End after the glider

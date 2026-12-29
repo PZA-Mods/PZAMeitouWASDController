@@ -255,6 +255,14 @@ public static class WasdApi
         s_flightAtt = new Vector3(fs.Yaw, fs.Pitch, fs.Roll);
     }
 
+    /// <summary>Driver.OnFrame in a joined game, every frame: what the server says of <paramref name="id"/>'s flight and glide (nobody without its word).</summary>
+    internal static void PublishJoined(CharacterId? id, WasdView? view)
+    {
+        bool flies = id is { } f && view is { Flight: not null } && view.IsFlying(f), glides = id is { } g && view is { GlideVelocity: not null } && view.IsGliding(g);
+        PublishFlight(flies ? id : null, flies ? view!.Flight : null);
+        PublishGlide(glides ? id : null, glides ? new GlideState(Vector3.Zero, view!.GlideVelocity!.Value, 0f) : null);
+    }
+
     /// <summary>Driver.OnFrame, every frame: the character under the glider and its speed (world units/s), or nobody.</summary>
     internal static void PublishGlide(CharacterId? glider, GlideState? state)
     {

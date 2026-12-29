@@ -54,12 +54,13 @@ public static class VehicleRules
     static bool Finite(Vector2 v) => float.IsFinite(v.X) && float.IsFinite(v.Y);
     static bool Finite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
-    /// <summary>The character's place in a vehicle: the rider at <paramref name="driverSeat"/> drives, any other rider is a passenger.</summary>
-    public static RideRole Role(IReadOnlyList<CharacterId>? riders, int driverSeat, CharacterId me)
+    /// <summary>The character's place in a vehicle: the rider at <paramref name="driverSeat"/> drives, and so does one in a seat of
+    /// <paramref name="team"/> (MadBeep's rickshaw: any of its pullers leads it); any other rider is a passenger.</summary>
+    public static RideRole Role(IReadOnlyList<CharacterId>? riders, int driverSeat, CharacterId me, IReadOnlyList<bool>? team = null)
     {
         if (riders is null || me.IsNone) return RideRole.None;
         for (int i = 0; i < riders.Count; i++)
-            if (riders[i] == me) return i == driverSeat ? RideRole.Driver : RideRole.Passenger;
+            if (riders[i] == me) return i == driverSeat || team is not null && i < team.Count && team[i] ? RideRole.Driver : RideRole.Passenger;
         return RideRole.None;
     }
 
@@ -224,6 +225,8 @@ public static class VehicleRules
 public sealed record VehicleSeen(int Id, Vector3 Position, float Length, bool Air, string Mode, string Phase, float Speed, bool Usable, bool Destroyed,
     CharacterId[] Riders, int DriverSeat, bool HasGoal)
 {
+    /// <summary>Which seats drive beside the driver's (the framework's VehicleDefinition.Drives: a team that pulls); empty when it does not say.</summary>
+    public bool[] Team { get; init; } = [];
     /// <summary>The ramp is down or on its way (a parked air vehicle waits for it before the rotor starts: FlightPilot.Parked).</summary>
     public bool RampDown { get; init; }
     /// <summary>For the take-off's log line: broken, held, stranded, the rotor's spin 0..1 (NaN: not read).</summary>
@@ -337,6 +340,9 @@ public static class VehicleLink
         s_newId = s_board = s_leave = s_flightOrder = s_rampOrder = s_steerOrder = s_anchorOrder = s_lightsOrder = s_heightOrder = s_stanceOrder = null;
         s_props.Clear();
         s_modeType = null;
+        s_systemOf = s_view = null;
+        s_unsent = s_unsentTold = false;
+        s_unsentReads = 0;
     }
 
     /// <summary>The vehicles in <paramref name="snapshot"/> (empty without the framework or after a fault).</summary>
@@ -347,7 +353,9 @@ public static class VehicleLink
         if (!Linked) return list;
         try
         {
-            if (s_extra!.Invoke(snapshot, null) is not { } views || s_all!.GetValue(views) is not System.Collections.IEnumerable all) return list;
+            var views = s_extra!.Invoke(snapshot, null);
+            s_unsent = views is null;
+            if (views is null || s_all!.GetValue(views) is not System.Collections.IEnumerable all) return list;
             foreach (var v in all)
             {
                 if (list.Count >= 256) { Counters.Add("vehicle.cap"); break; }
@@ -363,6 +371,49 @@ public static class VehicleLink
         return list;
     }
 
+    static bool s_unsent, s_unsentTold;
+    static int s_unsentReads;
+
+    /// <summary>In a joined game the vehicles come from the server's framework, which publishes its list every tick, empty or not. None for a
+    /// while: that framework does not send them to players, so there is nothing to see or drive here (one log line).</summary>
+    public static void TellIfUnsent()
+    {
+        if (!Linked || !s_unsent) { s_unsentReads = 0; return; }
+        if (s_unsentTold || ++s_unsentReads < 300) return;
+        s_unsentTold = true;
+        Counters.Add("vehicle.unsent");
+        Log.Line("vehicles: this server's VehicleFramework does not send its vehicles to joined players, so they cannot be driven here");
+    }
+
+    static MethodInfo? s_systemOf, s_view;
+
+    /// <summary>
+    /// Who drives vehicle <paramref name="vehicle"/> in this world (the server's check of a joined player's steer), read from the framework's own
+    /// system; none when nobody does, there is no such vehicle or the framework cannot tell.
+    /// </summary>
+    public static CharacterId DriverOf(World world, int vehicle)
+    {
+        Resolve(typeof(WorldSnapshot));   // a server without a window has no frame that would link the framework and patch its pilot
+        if (s_newId is null || s_idValue is null) return CharacterId.None;
+        try
+        {
+            if (s_view is null)
+            {
+                if (Find("VehicleSystem") is not { } system) return CharacterId.None;
+                s_systemOf = typeof(World).GetMethod("SystemOf", BindingFlags.Public | BindingFlags.Instance, Type.EmptyTypes)?.MakeGenericMethod(system);
+                s_view = system.GetMethod("View", BindingFlags.Public | BindingFlags.Instance, [typeof(World), s_newId.DeclaringType!]);
+            }
+            if (s_systemOf?.Invoke(world, null) is not { } vehicles || s_view?.Invoke(vehicles, [world, s_newId.Invoke([vehicle])]) is not { } view
+                || Of(view) is not { Destroyed: false } seen || seen.DriverSeat < 0 || seen.DriverSeat >= seen.Riders.Length) return CharacterId.None;
+            return seen.Riders[seen.DriverSeat];
+        }
+        catch (Exception e)
+        {
+            Log.Exception("vehicles.driver_of", e);
+            return CharacterId.None;
+        }
+    }
+
     /// <summary>A property by name, looked up once per type (null when it has none).</summary>
     static object? Get(object? o, string name)
     {
@@ -370,6 +421,19 @@ public static class VehicleLink
         var key = (o.GetType(), name);
         if (!s_props.TryGetValue(key, out var p)) s_props[key] = p = key.Item1.GetProperty(name);
         return p?.GetValue(o);
+    }
+
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, bool[]> s_teams = new();
+
+    /// <summary>The seats that drive, asked of the framework once per definition (none on one without VehicleDefinition.Drives).</summary>
+    static bool[] TeamOf(object definition, int seats)
+    {
+        if (s_teams.TryGetValue(definition, out var known) && known.Length == seats) return known;
+        var team = new bool[seats];
+        if (definition.GetType().GetMethod("Drives", [typeof(int)]) is { } drives && drives.ReturnType == typeof(bool))
+            for (int i = 0; i < seats; i++) team[i] = drives.Invoke(definition, [i]) is true;
+        s_teams.AddOrUpdate(definition, team);
+        return team;
     }
 
     static float Num(object? value) => value is float f ? f : float.NaN;
@@ -411,11 +475,12 @@ public static class VehicleLink
                 anchorOut |= at is "Waiting" or "Falling" or "Down";
                 anchorHolds |= at is "Down" or "Heaving";
             }
+        var riders = s_riders?.GetValue(v) as CharacterId[] ?? [];
         return new VehicleSeen(id, pos, length, s_medium?.GetValue(def)?.ToString() == "Air", mode, phase, s_speed?.GetValue(v) is float sp ? sp : 0,
-            s_usable?.GetValue(v) is not false, s_destroyed?.GetValue(v) is true, s_riders?.GetValue(v) as CharacterId[] ?? [],
+            s_usable?.GetValue(v) is not false, s_destroyed?.GetValue(v) is true, riders,
             s_driverSeat?.GetValue(def) is int ds ? ds : 0, s_goal?.GetValue(v) is not null)
         {
-            RampDown = rampDown, Ramps = ramps, Anchors = anchors, AnchorOut = anchorOut, AnchorHolds = anchorHolds,
+            Team = TeamOf(def, riders.Length), RampDown = rampDown, Ramps = ramps, Anchors = anchors, AnchorOut = anchorOut, AnchorHolds = anchorHolds,
             Water = s_medium?.GetValue(def)?.ToString() == "Water", Width = s_size?.GetValue(def) is Vector3 body ? body.X : 0,
             HasLights = s_lightsOrder is not null && Get(def, "Lights") is System.Collections.ICollection { Count: > 0 }, LightsOff = Get(v, "LightsOff") is true,
             Above = Num(Get(flightView, "Above")), Cruise = Num(Get(flightView, "CruiseHeight")), Clearance = Num(Get(Get(def, "Flight"), "Clearance")),
@@ -426,13 +491,13 @@ public static class VehicleLink
         };
     }
 
-    static bool Send(WorldSession session, Func<object> make, string what)
+    static bool Send(SessionView session, Func<object> make, string what)
     {
         try
         {
             var cmd = (SimCommand)make();
-            cmd.GetType().GetProperty("Tick")?.SetValue(cmd, session.World.Tick);
-            session.World.Commands.Enqueue(cmd);
+            cmd.GetType().GetProperty("Tick")?.SetValue(cmd, session.Tick);
+            session.Enqueue(cmd);   // in a joined game it reaches the server when the framework there registers it (else Meitou drops it, one line)
             Counters.Add("vehicle." + what);
             return true;
         }
@@ -443,17 +508,17 @@ public static class VehicleLink
         }
     }
 
-    public static bool Board(WorldSession session, CharacterId who, int vehicle) =>
+    public static bool Board(SessionView session, CharacterId who, int vehicle) =>
         s_board is not null && Send(session, () => s_board.Invoke([new List<CharacterId> { who }, s_newId!.Invoke([vehicle])]), "board");
 
-    public static bool Leave(WorldSession session, CharacterId who) =>
+    public static bool Leave(SessionView session, CharacterId who) =>
         s_leave is not null && Send(session, () => s_leave.Invoke([new List<CharacterId> { who }]), "leave");
 
     /// <summary>Whether the framework's pilot is patched for hands (VehicleHandsPatch), asked again every call until it is (the framework may load after us).</summary>
     public static bool HandsOn => VehicleHandsPatch.Installed || VehicleHandsPatch.TryApply();
 
     /// <summary>Raises (or lowers) the vehicle's ramp; false without the framework's RampOrder.</summary>
-    public static bool Ramp(WorldSession session, int vehicle, bool lower) =>
+    public static bool Ramp(SessionView session, int vehicle, bool lower) =>
         s_rampOrder is not null && Send(session, () =>
         {
             var o = s_rampOrder.Invoke([s_newId!.Invoke([vehicle]), lower]);
@@ -462,20 +527,20 @@ public static class VehicleLink
             return o;
         }, lower ? "ramp_down" : "ramp_up");
 
-    static bool Give(WorldSession session, ConstructorInfo? order, int vehicle, object arg, string what) =>
+    static bool Give(SessionView session, ConstructorInfo? order, int vehicle, object arg, string what) =>
         order is not null && Send(session, () => order.Invoke([s_newId!.Invoke([vehicle]), arg]), what);
 
     /// <summary>Whether the framework has its own flight steering (0.4.0, our pull request there); without it the pilot is patched (VehicleHandsPatch).</summary>
     public static bool SteersFlight => s_steerOrder is not null;
-    public static bool SteerFlight(WorldSession session, int vehicle, Vector3 steer) =>
+    public static bool SteerFlight(SessionView session, int vehicle, Vector3 steer) =>
         Give(session, s_steerOrder, vehicle, steer, steer == Vector3.Zero ? "flight_release" : "flight_steer");
-    public static bool Anchor(WorldSession session, int vehicle, bool drop) => Give(session, s_anchorOrder, vehicle, drop, drop ? "anchor_drop" : "anchor_raise");
-    public static bool Lights(WorldSession session, int vehicle, bool off) => Give(session, s_lightsOrder, vehicle, off, "lights");
-    public static bool Height(WorldSession session, int vehicle, float metres) => Give(session, s_heightOrder, vehicle, metres, "height");
-    public static bool Stance(WorldSession session, int vehicle, string stance) =>
+    public static bool Anchor(SessionView session, int vehicle, bool drop) => Give(session, s_anchorOrder, vehicle, drop, drop ? "anchor_drop" : "anchor_raise");
+    public static bool Lights(SessionView session, int vehicle, bool off) => Give(session, s_lightsOrder, vehicle, off, "lights");
+    public static bool Height(SessionView session, int vehicle, float metres) => Give(session, s_heightOrder, vehicle, metres, "height");
+    public static bool Stance(SessionView session, int vehicle, string stance) =>
         s_stanceOrder is not null && Give(session, s_stanceOrder, vehicle, Enum.Parse(s_stanceOrder.GetParameters()[1].ParameterType, stance), "stance");
 
-    public static bool FlightMode(WorldSession session, int vehicle, bool hover) =>
+    public static bool FlightMode(SessionView session, int vehicle, bool hover) =>
         s_flightOrder is not null && Send(session, () => s_flightOrder.Invoke([s_newId!.Invoke([vehicle]), Enum.Parse(s_modeType!, hover ? "Hover" : "Land")]),
             hover ? "hover" : "land");
 }
@@ -530,13 +595,15 @@ public static class VehicleDrive
     /// <paramref name="jump"/> is taken when riding (Hover / Land for an air driver, nothing otherwise). <paramref name="steer3"/> is the push in
     /// space, as WASD's own flight makes it (camera-relative stick, the camera's pitch, RT / LT).
     /// </summary>
-    public static bool Tick(WorldSession session, CharacterSnapshot lead, Vector2 dir, Vector3 steer3, ref bool jump)
+    public static bool Tick(SessionView session, CharacterSnapshot lead, Vector2 dir, Vector3 steer3, ref bool jump)
     {
         bool boardOrLeave = BoardOrLeavePressed, modeAsk = Asked == VehicleAsk.Flight;
         var ask = Asked;
         BoardOrLeavePressed = false;
         Asked = VehicleAsk.None;
-        var vehicles = VehicleLink.Read(session.CurrentSnapshot);
+        if (session.CurrentSnapshot is not { } shown) return false;
+        var vehicles = VehicleLink.Read(shown);
+        if (session.Joined) VehicleLink.TellIfUnsent();
         if (vehicles.Count == 0)
         {
             if (Role != RideRole.None) Counters.Add("vehicle.left_seen");
@@ -548,7 +615,7 @@ public static class VehicleDrive
         var role = RideRole.None;
         foreach (var v in vehicles)
         {
-            role = VehicleRules.Role(v.Riders, v.DriverSeat, lead.Id);
+            role = VehicleRules.Role(v.Riders, v.DriverSeat, lead.Id, v.Team);
             if (role != RideRole.None) { mine = v; break; }
         }
         if (mine is null)
@@ -597,7 +664,7 @@ public static class VehicleDrive
             return true;
         }
 
-        long now = session.World.Tick;
+        long now = session.Tick;
         // 0.15.5: on a boat the jump key / pad A is the anchor, on a ground vehicle with a ramp the ramp (in the air: take off, hover, land)
         if (jumped && !mine.Air) ask = mine.Anchors > 0 ? VehicleAsk.Anchor : mine.Ramps > 0 ? VehicleAsk.Ramp : ask;
         if (ask is not (VehicleAsk.None or VehicleAsk.Flight) && !mine.Destroyed) { s_weigh = -1; Do(session, mine, ask); }
@@ -635,7 +702,7 @@ public static class VehicleDrive
                 if (!s_handsHeld)
                 {
                     // taking the controls: the route ends, and Hover is the mode, so it does not land at the end of an old one
-                    session.World.Commands.Enqueue(new StopCommand([lead.Id]) { Tick = now });
+                    session.Enqueue(new StopCommand([lead.Id]) { Tick = now });
                     if (mine.Mode != "Hover") VehicleLink.FlightMode(session, mine.Id, hover: true);
                     s_moving = false;
                     Counters.Add("vehicle.hands_take");
@@ -672,7 +739,7 @@ public static class VehicleDrive
             if (s_moving && !VehicleRules.StopOnRelease(mine.Air, mine.Phase))
             {
                 Counters.Add("vehicle.lifting_kept");   // the take-off goes on: a stop now would park it again
-                if (mine.Phase == "Parked" && s_lastSent != long.MinValue && (now - s_lastSent) * (double)session.World.TickSeconds > 2)
+                if (mine.Phase == "Parked" && s_lastSent != long.MinValue && (now - s_lastSent) * (double)session.TickSeconds > 2)
                 {
                     // the pilot never started: say what the framework shows (2026-12-10 play test: "It shows text that we're taking off but
                     // never does"), once per take-off
@@ -687,10 +754,10 @@ public static class VehicleDrive
             if (s_moving && !mine.Air && VehicleRules.s_testGap == 0)
             {
                 if (s_brakeFrom == long.MinValue || now < s_brakeFrom) s_brakeFrom = now;
-                if ((now - s_brakeFrom) * (double)session.World.TickSeconds < VehicleRules.BrakeHold)
+                if ((now - s_brakeFrom) * (double)session.TickSeconds < VehicleRules.BrakeHold)
                 {
                     if (now == s_lastSent) return true;
-                    session.World.Commands.Enqueue(new MoveOrder([lead.Id], mine.Position) { Tick = now });   // on the body: the brakes
+                    session.Enqueue(new MoveOrder([lead.Id], mine.Position) { Tick = now });   // on the body: the brakes
                     s_lastSent = now;
                     Counters.Add("vehicle.brake");
                     return true;
@@ -699,7 +766,7 @@ public static class VehicleDrive
             s_brakeFrom = long.MinValue;
             if (s_moving)
             {
-                session.World.Commands.Enqueue(new StopCommand([lead.Id]) { Tick = now });   // the driver's stop clears the vehicle's route
+                session.Enqueue(new StopCommand([lead.Id]) { Tick = now });   // the driver's stop clears the vehicle's route
                 Counters.Add("vehicle.stop");
                 s_moving = false;
                 s_lastSent = long.MinValue;
@@ -723,7 +790,7 @@ public static class VehicleDrive
         // band, so a pull behind backs it up instead of turning it round (VehicleRules.GroundTarget)
         var target = mine.Air ? VehicleRules.Target(mine.Position, dir, mine.Length) : VehicleRules.GroundTarget(mine.Position, dir, mine.Length, mine.Forward, mine.Width, mine.Water);
         if (target is null) return true;
-        session.World.Commands.Enqueue(new MoveOrder([lead.Id], target.Value) { Tick = now });
+        session.Enqueue(new MoveOrder([lead.Id], target.Value) { Tick = now });
         Counters.Add("vehicle.steer");
         if (!mine.Air && mine.Forward is { } nose && VehicleRules.Astern(nose, dir))
         {
@@ -739,7 +806,7 @@ public static class VehicleDrive
     /// Starts a parked air vehicle: Hover mode (it stays up when the orders end), and a move order to the nearest point along
     /// <paramref name="dir"/> (the goal the pilot needs to spin up and rise). The release rule then keeps it going until it is in the air.
     /// </summary>
-    static void TakeOff(WorldSession session, CharacterSnapshot lead, VehicleSeen mine, Vector2 dir, long now)
+    static void TakeOff(SessionView session, CharacterSnapshot lead, VehicleSeen mine, Vector2 dir, long now)
     {
         // a parked air vehicle waits for its ramps to come up before the rotor starts (FlightPilot.Parked): raise them with the take-off (0.15.5:
         // this stood in the part that runs only in the air, so it never helped)
@@ -749,7 +816,7 @@ public static class VehicleDrive
         var heading = VehicleRules.Push(dir) >= VehicleRules.DeadPush ? Vector2.Normalize(dir) * VehicleRules.TakeOffPush : new Vector2(0, -VehicleRules.TakeOffPush);
         if (VehicleRules.Target(mine.Position, heading, mine.Length) is { } target)
         {
-            session.World.Commands.Enqueue(new MoveOrder([lead.Id], target) { Tick = now });
+            session.Enqueue(new MoveOrder([lead.Id], target) { Tick = now });
             s_lastSent = now;
             s_moving = true;
         }
@@ -765,16 +832,16 @@ public static class VehicleDrive
     static bool Native => VehicleLink.SteersFlight && !NetLink.Active;
 
     /// <summary>A notice at most every four seconds (a held push would show it each tick).</summary>
-    static void Tell(WorldSession session, string key)
+    static void Tell(SessionView session, string key)
     {
-        long now = session.World.Tick;
-        if (s_noticeAt != long.MinValue && now >= s_noticeAt && (now - s_noticeAt) * (double)session.World.TickSeconds < 4) return;
+        long now = session.Tick;
+        if (s_noticeAt != long.MinValue && now >= s_noticeAt && (now - s_noticeAt) * (double)session.TickSeconds < 4) return;
         s_noticeAt = now;
         Driver.ShowNotice(Strings.Get(key + (Prompts.PadInUse ? "" : "_kb")));
     }
 
     /// <summary>One of the dial's asks (or the jump key's): the framework tells the player itself when it refuses one.</summary>
-    static void Do(WorldSession session, VehicleSeen mine, VehicleAsk ask)
+    static void Do(SessionView session, VehicleSeen mine, VehicleAsk ask)
     {
         bool moving = MathF.Abs(mine.Speed) > VehicleRules.StillSpeed;
         string? told = null;
@@ -787,7 +854,7 @@ public static class VehicleDrive
                     // the framework weighs no anchor while a ramp is down (seen in the game, 0.15.5: MadBeep's landing craft starts with both
                     // down): the ramp first, the anchor once it is up (Weigh)
                     if (!VehicleLink.Ramp(session, mine.Id, lower: false)) break;
-                    (s_weigh, s_weighAt) = (mine.Id, session.World.Tick);
+                    (s_weigh, s_weighAt) = (mine.Id, session.Tick);
                     told = "notice.vehicle_ramp_then_anchor";
                 }
                 else if (VehicleLink.Anchor(session, mine.Id, drop: !mine.AnchorOut)) told = mine.AnchorOut ? "notice.vehicle_anchor_up" : "notice.vehicle_anchor_down";
@@ -816,10 +883,10 @@ public static class VehicleDrive
     static long s_weighAt;
 
     /// <summary>The second half of raising the anchor with a ramp down: once the ramp is up, within 40 seconds of the press.</summary>
-    static void Weigh(WorldSession session, VehicleSeen mine)
+    static void Weigh(SessionView session, VehicleSeen mine)
     {
         if (s_weigh < 0) return;
-        double waited = (session.World.Tick - s_weighAt) * (double)session.World.TickSeconds;
+        double waited = (session.Tick - s_weighAt) * (double)session.TickSeconds;
         bool ours = s_weigh == mine.Id && mine.AnchorOut && !mine.Destroyed && waited is >= 0 and < 40;
         if (ours && mine.RampDown) return;
         s_weigh = -1;
@@ -828,7 +895,7 @@ public static class VehicleDrive
         Driver.ShowNotice(Strings.Get("notice.vehicle_anchor_up"));
     }
 
-    static void SendHands(WorldSession session, int vehicle, Vector3 steer)
+    static void SendHands(SessionView session, int vehicle, Vector3 steer)
     {
         if (steer == Vector3.Zero && s_native)   // the hold was the framework's: let that go
         {
@@ -836,7 +903,7 @@ public static class VehicleDrive
             VehicleLink.SteerFlight(session, vehicle, Vector3.Zero);
             return;
         }
-        session.World.Commands.Enqueue(new VehicleHandsCommand(vehicle, steer) { Tick = session.World.Tick });
+        session.Enqueue(new VehicleHandsCommand(vehicle, steer) { Tick = session.Tick });
         Counters.Add(steer == Vector3.Zero ? "vehicle.hands_release" : "vehicle.hands_sent");
     }
 

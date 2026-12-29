@@ -2,7 +2,7 @@
 // The glider canopy in the wind (2026-11-30; the user via Mission Control: "the glider should be effected by LEAF. something very light that
 // makes it look like it's picking up some wind"). LEAF on Meitou (09d7efc+) has a public door found by type name,
 // PZA.LEAF.Meitou.Cloth.LeafApi (Version >= 1): SailSway(CharacterId, float airMps, Vector3 worldPos, out pitchDeg, out rollDeg, out edgeDeg),
-// false with zeros when LEAF is off, read-only, never throws. WASD binds it by reflection once (neither mod needs the other) and tilts the
+// false with zeros when LEAF is off, read-only, never throws. WASD binds it by reflection, looking again at most every 10 seconds until it is found (neither mod needs the other), and tilts the
 // canopy about the grip each glide tick: pitch about the sail's span (mesh X), roll about its chord (mesh Z). Without LEAF the canopy stays
 // rigid, exactly as before. edgeDeg is not used: the canopy is one rigid mesh (no trailing-edge strip).
 using System.Numerics;
@@ -19,15 +19,16 @@ public static class LeafLink
 
     delegate bool Sway(global::Meitou.Simulation.CharacterId id, float airMps, Vector3 worldPos, out float pitch, out float roll, out float edge);
     static Sway? s_sway;
-    static bool s_bound;
+    static Relook s_look;
+    static bool s_failed;
 
     /// <summary>Whether LEAF's SailSway door was found (for the log and the test hook).</summary>
     public static bool Bound => Bind();
 
     static bool Bind()
     {
-        if (s_bound) return s_sway is not null;
-        s_bound = true;
+        if (s_sway is not null) return true;
+        if (s_failed || !s_look.Due()) return false;
         try
         {
             var api = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("PZA.LEAF.Meitou.Cloth.LeafApi", false)).FirstOrDefault(t => t is not null);
@@ -42,6 +43,7 @@ public static class LeafLink
         {
             Log.Exception("LEAF SailSway bind", e);
             s_sway = null;
+            s_failed = true;   // found but not usable: it will not get better, and it is said once
             return false;
         }
     }

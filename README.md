@@ -1,9 +1,14 @@
-# PZA's WASD & Controller Support for Meitou (beta 0.15.5)
+# PZA's WASD & Controller Support for Meitou (beta 0.16.0)
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/V1V52D7I3O)
 
-**Version 0.15.5 (beta, 2026-12-24). Needs Meitou 0.33.0 or newer;** checked on 0.33.0 through 0.44.0, 0.46.2 and 0.47.1, in test runs, not in long play yet.
+**Version 0.16.0 (beta, 2026-12-28; the game shows 0.16.0-mp.7). Needs Meitou 0.33.0 or newer;** checked up to 0.55.1, in test runs, not in long play yet.
 
+- **Climb walls (0.16):** press jump facing a wall 1.1 to 2.5 m high to grab the edge and pull yourself up. Needs both arms and legs. On by default (Settings > Mods). Works in multiplayer too (little tested).
+- **Falls hurt on impact (0.16):** the damage comes as the body hits the ground, not once it lies still, and each landing counts by its own height.
+- **Multiplayer (0.16):** the server and all players need the same version. Driving in a joined game also needs a VehicleFramework that sends its vehicles to other players; 0.5.3 does not yet.
+- **Build mode (0.15.7):** W A S D and the left stick move the view.
+- **Your own IEDs (0.15.6):** detonate them from the dial's vehicle page, with PZA's Stobe's Foundry.
 - **Vehicles (0.15.5):** W A S D and the stick steer a vehicle directly instead of sending it along a planned route, so it keeps its power uphill. Pull back to reverse cars and boats. The dial has a page with lights and crew, and the control strip shows the vehicle's own controls.
 - **Meitou 0.47 (0.15.3):** first person works again.
 - **Group speed works while you steer (0.15.2):** your character keeps to the slowest squad member set to Group within 150 m, with the keys and the controller.

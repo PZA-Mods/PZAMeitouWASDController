@@ -19,13 +19,19 @@ using Meitou.Simulation;
 namespace PZA.WASDControl.Meitou;
 
 /// <summary>Hold vehicle <see cref="Vehicle"/> (a VehicleFramework id) with <see cref="Steer"/> (world X / Y / Z, length 0..1; zero lets go).</summary>
-public sealed record VehicleHandsCommand(int Vehicle, Vector3 Steer) : SimCommand;
+public sealed record VehicleHandsCommand(int Vehicle, Vector3 Steer) : SimCommand
+{
+    /// <summary>It came from a joined game (set as it is read off the wire): held longer, so a late packet does not drop the controls.</summary>
+    public bool Remote { get; init; }
+}
 
 /// <summary>The hands' rules with no game attached (pure: the check and the fuzzer).</summary>
 public static class HandsRules
 {
     /// <summary>A command is kept this many ticks (the host sends one at least every Refresh ticks while pushing).</summary>
     public const int HoldTicks = 6, Refresh = 3;
+    /// <summary>The same for a joined player's (half a second, as the framework holds its own flight steer); letting go is still sent at once.</summary>
+    public const int RemoteHoldTicks = 15;
     /// <summary>A steer shorter than this counts as none (as FlightRules.DeadZone).</summary>
     public const float Dead = 0.05f;
     /// <summary>The nose turns to the way it flies once the flat speed is over this share of the top speed.</summary>
@@ -87,16 +93,22 @@ public static class HandsRules
     }
 }
 
-/// <summary>Keeps the steer of the vehicle held, per world (serial Inputs, read by the postfix in the vehicle step).</summary>
+/// <summary>Keeps the steer of every vehicle held (several players can fly at once), per world (serial Inputs, read by the postfix in the vehicle step).</summary>
 public sealed class VehicleHands : ITickSystem, IStateHashed
 {
     static readonly ConditionalWeakTable<object, VehicleHands> s_byWorld = new();
 
-    int _vehicle;
-    Vector3 _steer;
-    long _until = long.MinValue;
-    float _held;
-    bool _fresh;
+    sealed class Hands
+    {
+        public Vector3 Steer;
+        public long Until;
+        public float Height;
+        /// <summary>A new hold: the height is taken from where it is.</summary>
+        public bool Fresh = true;
+    }
+
+    /// <summary>By vehicle id, in order (the state hash).</summary>
+    readonly SortedDictionary<int, Hands> _held = [];
 
     public static VehicleHands? Of(object? world) => world is not null && s_byWorld.TryGetValue(world, out var h) ? h : null;
 
@@ -107,36 +119,43 @@ public sealed class VehicleHands : ITickSystem, IStateHashed
         {
             if (c is not VehicleHandsCommand h) continue;
             var steer = HandsRules.Clean(h.Steer);
-            if (steer == Vector3.Zero) { if (h.Vehicle == _vehicle) _until = long.MinValue; continue; }
-            if (h.Vehicle != _vehicle || world.Tick > _until) _fresh = true;   // a new hold: the height is taken from where it is
-            (_vehicle, _steer, _until) = (h.Vehicle, steer, world.Tick + HandsRules.HoldTicks);
+            if (steer == Vector3.Zero) _held.Remove(h.Vehicle);
+            else Hold(h.Vehicle, steer, world.Tick, world.Tick + (h.Remote ? HandsRules.RemoteHoldTicks : HandsRules.HoldTicks));
         }
+        if (_held.Count > 0)
+            foreach (int gone in _held.Where(kv => kv.Value.Until < world.Tick).Select(kv => kv.Key).ToList()) _held.Remove(gone);
     }
 
-    /// <summary>The offline check's way to hold a vehicle without a world.</summary>
-    internal void Hold(int vehicle, Vector3 steer, long until)
+    /// <summary>Holds a vehicle from <paramref name="now"/> (the offline check calls it without a world).</summary>
+    internal void Hold(int vehicle, Vector3 steer, long now, long until)
     {
-        if (vehicle != _vehicle) _fresh = true;
-        (_vehicle, _steer, _until) = (vehicle, HandsRules.Clean(steer), until);
+        if (!_held.TryGetValue(vehicle, out var h) || h.Until < now) _held[vehicle] = h = new Hands();
+        (h.Steer, h.Until) = (HandsRules.Clean(steer), until);
     }
 
     /// <summary>The held steer for this vehicle on this tick (zero: not held).</summary>
-    public Vector3 Held(int vehicle, long tick) => vehicle == _vehicle && tick <= _until ? _steer : Vector3.Zero;
+    public Vector3 Held(int vehicle, long tick) => _held.TryGetValue(vehicle, out var h) && tick <= h.Until ? h.Steer : Vector3.Zero;
 
     /// <summary>The height to hold, and whether this tick began a hold (the height is then the vehicle's own).</summary>
-    public float HeldHeight(float y, Vector3 steer)
+    public float HeldHeight(int vehicle, float y, Vector3 steer)
     {
-        if (_fresh) { _held = y; _fresh = false; }
-        else _held = HandsRules.Hold(steer, y, _held);
-        return _held;
+        if (!_held.TryGetValue(vehicle, out var h)) return y;
+        h.Height = h.Fresh ? y : HandsRules.Hold(steer, y, h.Height);
+        h.Fresh = false;
+        return h.Height;
     }
 
     public void Hash(ref StateHasher hasher)
     {
-        hasher.Add(_vehicle);
-        hasher.Add(_steer.X); hasher.Add(_steer.Y); hasher.Add(_steer.Z);
-        hasher.Add(_until);
-        hasher.Add(_held);
+        hasher.Add(_held.Count);
+        foreach (var (vehicle, h) in _held)
+        {
+            hasher.Add(vehicle);
+            hasher.Add(h.Steer.X); hasher.Add(h.Steer.Y); hasher.Add(h.Steer.Z);
+            hasher.Add(h.Until);
+            hasher.Add(h.Height);
+            hasher.Add(h.Fresh ? 1 : 0);
+        }
     }
 }
 
@@ -251,7 +270,7 @@ public static class VehicleHandsPatch
             float climb = (float)s_climbRate!.Invoke(null, [v])!;
             float yaw = (float)s_vYaw!.GetValue(v)!;
             var velocity = HandsRules.Velocity(steer, top);
-            float held = hands.HeldHeight(pos.Y, steer);
+            float held = hands.HeldHeight(id, pos.Y, steer);
             float rise = HandsRules.Rise(steer, pos.Y, held, climb, (float)s_fDescent!.GetValue(fd)!, (float)s_fSink!.GetValue(fd)!,
                 (float)s_fAbove!.GetValue(f)!, (float)s_fClearance!.GetValue(fd)!, (float)s_fCruise!.GetValue(fd)!, (float)s_fCeiling!.GetValue(f)!);
             s_fVelocity!.SetValue(f, velocity);

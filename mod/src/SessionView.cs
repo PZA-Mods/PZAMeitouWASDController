@@ -76,6 +76,7 @@ public sealed class SessionView
     public WasdView? ServerView => LocalWorld is { } w ? Admin.Publish(w) : ReadView(CurrentSnapshot);
 
     public bool IsJumping(CharacterId id) => LocalWorld is { } w ? JumpSystem.Jumping(w, id, w.Tick) : (ServerView?.IsJumping(id) ?? false);
+    public bool IsClimbing(CharacterId id) => LocalWorld is { } w ? ClimbSystem.Climbing(w, id) : (ServerView?.IsClimbing(id) ?? false);
     public bool IsGliding(CharacterId id) => LocalWorld is { } w ? GlideSystem.Gliding(w, id) : (ServerView?.IsGliding(id) ?? false);
     public bool IsFlying(CharacterId id) => LocalWorld is { } w ? FlightSystem.Flying(w, id) : (ServerView?.IsFlying(id) ?? false);
     public bool IsTumbling(CharacterId id) => LocalWorld is { } w ? TumbleSystem.Falling(w, id) : (ServerView?.IsTumbling(id) ?? false);

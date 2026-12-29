@@ -9,6 +9,7 @@
 //   LT + D-pad up / down  floor up / down              (the window's floor arrows; the height keys are let go meanwhile)
 //   X                     undo                         (the window's Undo)
 //   Y                     confirm                      (the window's Confirm: the queued buildings are planned)
+//   left stick            moves the view            (Meitou's camera moves, as W A S D: BuildPan, 0.15.7)
 //   A                     place at the pointer         (the left click, as in any window; the right stick moves the pointer)
 //   B                     drop the held building       (BuildMode.BuildDiscard, the right click's "Clear Building"); none held: Esc
 // The dials, the squad taps, zoom and game speed on the bumpers and the D-pad wait until build mode ends.
@@ -59,7 +60,7 @@ public static class BuildPad
     /// </summary>
     public static bool Step(object player, PadState pad)
     {
-        On = pad.Connected && Access.BuildModeOn(player);
+        On = pad.Connected && Access.BuildModeOn;
         Apply(player, Target(On, pad));
         if (!On) return false;
 

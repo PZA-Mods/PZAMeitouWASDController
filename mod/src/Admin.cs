@@ -47,7 +47,10 @@ public static class Admin
         var g = GlideSystem.ActiveIds(world);
         var f = FlightSystem.ActiveIds(world);
         var t = TumbleSystem.ActiveIds(world);
-        return new WasdView(st.WorldOff, Volatile.Read(ref st.Refusals), j, g, f, t);
+        return new WasdView(st.WorldOff, Volatile.Read(ref st.Refusals), j, g, f, t) 
+        {
+            Climbing = ClimbSystem.Views(world), Flight = FlightSystem.Now(world), GlideVelocity = GlideSystem.Now(world)?.Velocity,
+        };
     }
 
     public static void Register(ModContext context, string version)
@@ -168,6 +171,7 @@ public static class Admin
                 if (!yes) return "would clear active jumps, glides, flights, tumbles, strafes and refusal counter; run 'wasd reset --yes' to confirm";
                 st.Refusals = 0;
                 JumpSystem.ResetWorld(world);
+                ClimbSystem.ResetWorld(world);
                 GlideSystem.ResetWorld(world);
                 FlightSystem.ResetWorld(world);
                 TumbleSystem.ResetWorld(world);

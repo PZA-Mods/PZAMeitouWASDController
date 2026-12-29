@@ -122,7 +122,7 @@ public static class CarbineLink
     public static float AdsShare { get; private set; }
 
     /// <summary>The carbine route has the views' buttons: WASD on, a close view, the carbine held, no gun manned.</summary>
-    public static bool Active => Held && Driver.On && Views.Current is View.Shoulder or View.First && !AirCombatLink.GunHand;
+    public static bool Active => Held && Driver.On && Views.Current is View.Shoulder or View.First && !AirCombatLink.GunHand && !BuildPan.On;
 
     /// <summary>The input step's asks for the next tick.</summary>
     /// <summary>The right mouse button held, from the window's mouse (Look.Frame); null where it cannot be read.</summary>
@@ -184,7 +184,7 @@ public static class CarbineLink
     /// <summary>PickedRightDown in the normal camera (Clicks.RightDown): true takes the press (the carbine aims) instead of the game's order.</summary>
     public static bool RightFromNormal()
     {
-        if (!Driver.On || Views.Current != View.Normal || !Held || AirCombatLink.GunHand) return false;
+        if (!Driver.On || Views.Current != View.Normal || !Held || AirCombatLink.GunHand || BuildPan.On) return false;
         s_fromNormal = true;
         Views.Set(View.Shoulder, _ => { });
         Counters.Add("carbine.normal_aim");

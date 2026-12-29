@@ -66,7 +66,7 @@ public static class Prompts
         Place.Menu => [Strings.Get("prompt.menu_choose"), Strings.Get("prompt.menu_pick"), Strings.Get("prompt.menu_close")],
         Place.Build =>
         [
-            Strings.Get("prompt.build_a"), Strings.Get("prompt.build_rotate"), Strings.Get("prompt.build_height"), Strings.Get("prompt.build_confirm"),
+            Strings.Get("prompt.build_a"), Strings.Get("prompt.build_pan"), Strings.Get("prompt.build_rotate"), Strings.Get("prompt.build_height"), Strings.Get("prompt.build_confirm"),
             Strings.Get("prompt.build_undo"), Strings.Get("prompt.build_b"), Strings.Get("prompt.build_floor"), Strings.Get("prompt.build_slope"),
             Strings.Get("prompt.win_stick"),
         ],

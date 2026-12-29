@@ -249,6 +249,20 @@ public static class TestHook
                 return $"playjump {JumpRules.Name(clip)} asked at tick {session.World.Tick}; next tick: counters jump. (jump.started.<clip> or jump.refused.<why>)";
             }
             case "pose": return PoseLine(session, lead);
+            case "climbset":   // climbset <On|Off>: the setting, this run only
+                Driver.Settings.Climb = a.Length > 1 && a[1] == "On" ? "On" : "Off";
+                return "climb setting " + Driver.Settings.Climb;
+            case "climb":   // where the climb is: phase, place, frames drawn in our pose
+                return lead is null ? "no lead" : $"climb {ClimbSystem.Say(session.World, lead.Id)} at {V(lead.Position)} yaw {lead.Yaw.ToString("0.00", CultureInfo.InvariantCulture)} frames {Interlocked.Read(ref ClimbPose.Frames)}";
+            case "climbscan":   // climbscan <radius> <step> [over|onto]: spots with a wall to climb: feet, facing, height, landing
+            {
+                if (lead is null || Driver.Player is null) return "no lead";
+                var cSurf = Access.SurfaceBelow(Driver.Player);
+                if (cSurf is null) return "no surface lookup";
+                float cr = F(1), cstep = F(2);
+                string cWant = a.Length > 3 ? a[3] : "";
+                return ClimbScan(session.World, lead.Position, cr, cstep, cWant, (x, z) => cSurf(new Vector3(x, lead.Position.Y + 300, z)));
+            }
             case "jumppush":   // a pushed jump from standing (the leap test): no walk before it
                 s_jump = true;
                 PushOnce = true;
@@ -599,13 +613,188 @@ public static class TestHook
         }
     }
 
+    /// <summary>Spots round <paramref name="from"/> with a wall to climb: feet, facing, height, landing; then why the others have none.</summary>
+    static string ClimbScan(World world, Vector3 from, float radius, float step, string want, Func<float, float, float?> ground)
+    {
+        var found = new List<string>();
+        var whys = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        for (float gx = -radius; gx <= radius && found.Count < 10; gx += step)
+            for (float gz = -radius; gz <= radius && found.Count < 10; gz += step)
+            {
+                float x = from.X + gx, z = from.Z + gz;
+                if (ground(x, z) is not { } y || !float.IsFinite(y) || MathF.Abs(y - from.Y) > 60) continue;
+                var at = new Vector3(x, y, z);
+                if (!Driver.OnFloor(world.Walkability, x, z, y)) continue;
+                for (int k = 0; k < 8; k++)
+                {
+                    var dir = new Vector2(MathF.Sin(k * MathF.Tau / 8), MathF.Cos(k * MathF.Tau / 8));
+                    if (ClimbSystem.Look(world, at, dir, out string why) is not { } plan) { whys[why] = whys.GetValueOrDefault(why) + 1; continue; }
+                    if (want.Length > 0 && want != (plan.Over ? "over" : "onto")) continue;
+                    found.Add(string.Create(CultureInfo.InvariantCulture, $" [{at.X:0.0} {at.Y:0.0} {at.Z:0.0} yaw {JumpRules.YawOf(dir.X, dir.Y):0.00} {(plan.Over ? "over" : "onto")} {plan.Height / 10:0.00} m land {plan.Land.X:0.0} {plan.Land.Y:0.0} {plan.Land.Z:0.0}]"));
+                    break;
+                }
+            }
+        return "climb spots " + found.Count + string.Concat(found) + " | " + string.Join(" ", whys.Select(w => w.Key + "=" + w.Value));
+    }
+
+    #region A server and those who joined it (0.16.0-mp.2)
+
+    /// <summary>The commands of a game that joined a server ("wasd.cmd"): only what a player there can do, sent the way their keys send it.</summary>
+    public static void TickJoined(SessionView session, CharacterSnapshot? lead) =>
+        Answer("wasd", session.Tick, a => RunJoined(session, lead, a));
+
+    /// <summary>The commands of the world itself ("server.cmd"), for a server without a window: finding a wall, putting someone in front of it.</summary>
+    public static void TickServer(World world) => Answer("server", world.Tick, a => RunServer(world, a));
+
+    static void Answer(string name, long tick, Func<string[], string> run)
+    {
+        if (s_dir is null) return;
+        string cmd = Path.Combine(s_dir, name + ".cmd");
+        if (!File.Exists(cmd)) return;
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(cmd);
+            File.Delete(cmd);
+        }
+        catch (IOException) { return; }   // still being written: the next tick has it
+        foreach (var raw in lines)
+        {
+            var a = raw.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (a.Length == 0) continue;
+            string said;
+            try { said = run(a); }
+            catch (Exception e) { said = "error " + e.GetType().Name + ": " + e.Message; }
+            Out($"cmd {tick} {raw.Trim()} -> {said}", name + ".out");
+        }
+    }
+
+    static string RunJoined(SessionView session, CharacterSnapshot? lead, string[] a)
+    {
+        float F(int i) => float.Parse(a[i], CultureInfo.InvariantCulture);
+        switch (a[0])
+        {
+            case "on": Driver.On = true; return "on, joined " + session.Joined + ", net " + NetLink.Active;
+            case "off": Driver.On = false; Hold = null; return "off";
+            case "hold":
+                Hold = new Vector2(F(1), F(2)) is var hv && hv != Vector2.Zero ? Vector2.Normalize(hv) : hv;
+                HoldUp = a.Length > 3 ? F(3) : 0;
+                return "hold " + Hold + " up " + HoldUp;
+            case "release": Hold = null; HoldUp = 0; return "released";
+            case "jump": s_jump = true; return "jump asked";
+            case "board": VehicleDrive.BoardOrLeavePressed = true; return "board / leave asked";
+            case "climbset": Driver.Settings.Climb = a.Length > 1 && a[1] == "On" ? "On" : "Off"; return "climb setting " + Driver.Settings.Climb;
+            case "where":
+                return lead is null ? "no lead" : $"lead {lead.Id.Slot} {lead.Id.Generation} at {V(lead.Position)} yaw {lead.Yaw.ToString("0.00", CultureInfo.InvariantCulture)} down {lead.Down} climbing {session.IsClimbing(lead.Id)}";
+            case "vehicle":
+                if (a.Length > 1 && Enum.TryParse<VehicleAsk>(a[1], true, out var ask)) VehicleDrive.Asked = ask;
+                return $"{VehicleDrive.Mine} | role {VehicleDrive.Role} riding {VehicleDrive.Riding} canboard {VehicleDrive.CanBoard}";
+            case "hands":   // hands <vehicle> <x> <y> <z>: a flight steer for a vehicle that may be somebody else's (the server must refuse that)
+                session.Enqueue(new VehicleHandsCommand(int.Parse(a[1], CultureInfo.InvariantCulture), new Vector3(F(2), F(3), F(4))) { Tick = session.Tick });
+                return "hands sent";
+            case "spawnat":   // spawnat <definition> <x> <y> <z> <yaw>: the framework's own spawn order, at a spot instead of the camera's middle
+            {
+                if (HarmonyLib.AccessTools.TypeByName("VehicleFramework.Vehicles.SpawnVehicle")?.GetConstructor([typeof(string), typeof(Vector3), typeof(float)]) is not { } make) return "no framework";
+                var order = (SimCommand)make.Invoke([a[1], new Vector3(F(2), F(3), F(4)), F(5)]);
+                order.GetType().GetProperty("Tick")?.SetValue(order, session.Tick);
+                session.Enqueue(order);
+                return "spawn sent";
+            }
+            case "climbers": return "climbers " + string.Join(" ", (session.ServerView?.Climbing ?? []).Select(c => $"{c.Id.Slot}.{c.Id.Generation}"));   // whoever climbs, as this game is shown it
+            case "counters": return Counters.Prefixed(a.Length > 1 ? a[1] : "climb.");
+            case "confirm":   // a new player's character, confirmed as it is: until then the server keeps it out of the world (OfflineProtection.Held)
+            {
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                if (Driver.Player is not { } player) return "no interface";
+                object? editor = player.GetType().GetProperty("CharacterEditor", any)?.GetValue(player) ?? player.GetType().GetField("CharacterEditor", any)?.GetValue(player);
+                if (editor is null) return "no editor on this Meitou";
+                if (editor.GetType().GetProperty("EditorOpen", any)?.GetValue(editor) is not true)
+                {
+                    var view = session.CurrentSnapshot?.Viewer;   // no editor without a window yet: its edit (one character) and its end (a squad), sent as CONFIRM would
+                    if (view is null || view.Starter.IsNone) return "nothing to confirm";
+                    var mine = session.CurrentSnapshot!.Characters.FirstOrDefault(c => c.Id == view.Starter);
+                    if (mine is null) return "waiting for the character";
+                    session.Enqueue(new global::Meitou.Simulation.Editing.EditCharacter(view.Starter, null, mine.Name, global::Meitou.Simulation.Editing.EditKind.Creation) { Tick = session.Tick });
+                    session.Enqueue(new global::Meitou.Simulation.Editing.FinishCreation { Tick = session.Tick });
+                    return "creation sent";
+                }
+                if (editor.GetType().GetMethod("ConfirmEditor", any) is not { } confirm) return "no confirm on this Meitou";
+                confirm.Invoke(editor, [true]);
+                return "editor confirmed";
+            }
+            default: return "unknown";
+        }
+    }
+
+    static string RunServer(World world, string[] a)
+    {
+        float F(int i) => float.Parse(a[i], CultureInfo.InvariantCulture);
+        if (a[0] == "counters") return Counters.Prefixed(a.Length > 1 ? a[1] : "climb.");
+        if (a.Length < 3) return "unknown";
+        var id = new CharacterId(int.Parse(a[1], CultureInfo.InvariantCulture), int.Parse(a[2], CultureInfo.InvariantCulture));
+        if (!world.Characters.TryResolveNext(id, out int slot)) return "gone";
+        ref var next = ref world.Characters.Next[slot];
+        switch (a[0])
+        {
+            case "at": return $"at {V(next.Position)} yaw {next.Yaw.ToString("0.00", CultureInfo.InvariantCulture)} ground {world.Walkability.GroundHeight(next.Position.X, next.Position.Z, next.Position.Y).ToString("0.0", CultureInfo.InvariantCulture)} climb {ClimbSystem.Say(world, id)}";
+            case "climbscan":   // climbscan <slot> <generation> <radius> <step> [over|onto] [x and z from the character]
+            {
+                var from = next.Position;
+                if (a.Length > 7)
+                {
+                    from += new Vector3(F(6), 0, F(7));
+                    from.Y = world.Walkability.GroundHeight(from.X, from.Z, from.Y);
+                    if (!float.IsFinite(from.Y)) return "climb spots 0 | no ground there";
+                }
+                return ClimbScan(world, from, F(3), F(4), a.Length > 5 ? a[5] : "", (x, z) => world.Walkability.GroundHeight(x, z, from.Y));
+            }
+            case "open":   // open <slot> <generation> <clear> <reach>: the nearest level ground with nothing in the way for <clear> units round it
+            {
+                var walk = world.Walkability;
+                var from = next.Position;
+                float clear = F(3), reach = F(4);
+                var tried = new List<(float Far, Vector3 At)>();
+                for (float gx = -reach; gx <= reach; gx += 100)
+                    for (float gz = -reach; gz <= reach; gz += 100)
+                    {
+                        float x = from.X + gx, z = from.Z + gz, y = walk.GroundHeight(x, z, from.Y);
+                        if (float.IsFinite(y)) tried.Add((gx * gx + gz * gz, new Vector3(x, y, z)));
+                    }
+                foreach (var (_, at) in tried.OrderBy(t => t.Far))
+                {
+                    if (!Driver.OnFloor(walk, at.X, at.Z, at.Y)) continue;
+                    bool good = true;
+                    for (int k = 0; k < 12 && good; k++)
+                    {
+                        float before = at.Y;
+                        for (float r = 25; r <= clear && good; r += 25)
+                        {
+                            float x = at.X + MathF.Sin(k * MathF.Tau / 12) * r, z = at.Z + MathF.Cos(k * MathF.Tau / 12) * r, y = walk.GroundHeight(x, z, before);
+                            good = float.IsFinite(y) && MathF.Abs(y - before) < 5 && walk.IsWalkable(x, z, y) && walk.IsOnSurface(x, z, y);
+                            before = y;
+                        }
+                    }
+                    if (good) return "open " + V(at);
+                }
+                return $"no open ground of {clear} within {reach}";
+            }
+            case "place":   // place <slot> <generation> <x> <y> <z> <yaw>
+                (next.Position, next.Velocity, next.Yaw) = (new Vector3(F(3), F(4), F(5)), Vector3.Zero, F(6));
+                global::Meitou.Simulation.Ai.TaskStart.Stand(world.Characters, slot);   // no walk goes on from there
+                return "placed";
+            default: return "unknown";
+        }
+    }
+
+    #endregion
+
     static string V(Vector3 v) => string.Create(CultureInfo.InvariantCulture, $"{v.X:0.0} {v.Y:0.0} {v.Z:0.0}");
 
-    static void Out(string line)
+    static void Out(string line, string file = "wasd.out")
     {
         try
         {
-            File.AppendAllText(Path.Combine(s_dir!, "wasd.out"), line + Environment.NewLine);
+            File.AppendAllText(Path.Combine(s_dir!, file), line + Environment.NewLine);
         }
         catch (IOException)
         {

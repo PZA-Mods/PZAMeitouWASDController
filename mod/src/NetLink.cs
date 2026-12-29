@@ -22,6 +22,18 @@ public sealed record WasdView(
 {
     public static readonly WasdView Empty = new(false, 0, [], [], [], []);
 
+    /// <summary>The climbs under way (0.16.0-mp.1): who, along which way, how far.</summary>
+    public ClimbView[] Climbing { get; init; } = [];
+    public bool IsClimbing(CharacterId id)
+    {
+        foreach (var c in Climbing) if (c.Id == id) return true;
+        return false;
+    }
+
+    /// <summary>The flight and the glide under way (one of each at most, FlightSystem / GlideSystem): what WasdApi.Flight answers in a joined game.</summary>
+    public FlightState? Flight { get; init; }
+    public Vector3? GlideVelocity { get; init; }
+
     public bool IsJumping(CharacterId id) => Contains(Jumping, id);
     public bool IsGliding(CharacterId id) => Contains(Gliding, id);
     public bool IsFlying(CharacterId id) => Contains(Flying, id);
@@ -55,7 +67,9 @@ public sealed record PzaAdminCommand(string Key, string Args) : SimCommand
 /// <summary>Versioned binary codecs for all WASD commands and WasdView (pure: shared with PZAWASDControl.Net and offline tests).</summary>
 public static class Wire
 {
-    public const byte Version = 1;
+    /// <summary>2 (0.16.0-mp.1): climbing in the view, the climb command. 3 (0.16.0-mp.6): the flight and the glide's velocity in the view.
+    /// Both ends need the same mod files anyway.</summary>
+    public const byte Version = 3;
     public const int MaxText = 256;
     public const int MaxIds = 64;
 
@@ -173,7 +187,7 @@ public static class Wire
     }
 
     public static void WriteVehicleHands(BinaryWriter w, VehicleHandsCommand c) { w.Write(c.Vehicle); Vec3(w, c.Steer); }
-    public static VehicleHandsCommand ReadVehicleHands(BinaryReader r, long tick) => new(r.ReadInt32(), Vec3(r)) { Tick = tick };
+    public static VehicleHandsCommand ReadVehicleHands(BinaryReader r, long tick) => new(r.ReadInt32(), Vec3(r)) { Tick = tick, Remote = true };
 
     public static void WriteWeaponPick(BinaryWriter w, WeaponPickCommand c) { Id(w, c.Id); w.Write((byte)c.Pick); }
     public static WeaponPickCommand ReadWeaponPick(BinaryReader r, long tick) => new(Id(r), (WeaponPick)r.ReadByte()) { Tick = tick };
@@ -189,6 +203,54 @@ public static class Wire
     public static void WriteBark(BinaryWriter w, BarkCommand c) { Id(w, c.Speaker); Text(w, c.Text); }
     public static BarkCommand ReadBark(BinaryReader r, long tick) => new(Id(r), Text(r)) { Tick = tick };
 
+    public static void WriteClimb(BinaryWriter w, ClimbCommand c)
+    {
+        Id(w, c.Id);
+        Vec2(w, c.Facing);
+        w.Write(c.Steered);
+        w.Write((byte)c.Else);
+        w.Write(c.ElseQuick);
+        w.Write(c.ElseLand.HasValue);
+        if (c.ElseLand is { } land) Vec3(w, land);
+    }
+
+    /// <summary>What comes over the wire is always a joined game's ask.</summary>
+    public static ClimbCommand ReadClimb(BinaryReader r, long tick)
+    {
+        var id = Id(r);
+        var facing = Vec2(r);
+        bool steered = r.ReadBoolean();
+        var clip = (JumpClip)r.ReadByte();
+        bool quick = r.ReadBoolean();
+        Vector3? land = r.ReadBoolean() ? Vec3(r) : null;
+        if (!Enum.IsDefined(clip)) clip = JumpClip.None;
+        if (land is { } p && !ClimbRules.Finite(p)) (clip, land) = (JumpClip.None, null);
+        return new ClimbCommand(id, facing) { Tick = tick, Steered = steered, Remote = true, Else = clip, ElseQuick = quick, ElseLand = land };
+    }
+
+    static void Climbs(BinaryWriter w, ClimbView[] all)
+    {
+        int n = Math.Min(all.Length, MaxIds);
+        w.Write((ushort)n);
+        for (int i = 0; i < n; i++)
+        {
+            var c = all[i];
+            Id(w, c.Id);
+            Vec3(w, c.Plan.From); Vec3(w, c.Plan.Edge); Vec2(w, c.Plan.Dir); w.Write(c.Plan.Top); Vec3(w, c.Plan.Land); w.Write(c.Plan.Over);
+            w.Write(c.Time); w.Write(c.LetGoAt);
+        }
+    }
+
+    static ClimbView[] Climbs(BinaryReader r)
+    {
+        int n = Math.Min((int)r.ReadUInt16(), MaxIds);
+        if (n == 0) return [];
+        var all = new ClimbView[n];
+        for (int i = 0; i < n; i++)
+            all[i] = new ClimbView(Id(r), new ClimbPlan(Vec3(r), Vec3(r), Vec2(r), r.ReadSingle(), Vec3(r), r.ReadBoolean()), r.ReadSingle(), r.ReadSingle());
+        return all;
+    }
+
     public static void WriteView(BinaryWriter w, WasdView v)
     {
         w.Write(Version);
@@ -198,7 +260,15 @@ public static class Wire
         Ids(w, v.Gliding);
         Ids(w, v.Flying);
         Ids(w, v.Tumbling);
+        Climbs(w, v.Climbing);
+        w.Write(v.Flight.HasValue);
+        if (v.Flight is { } f) { Vec3(w, f.At); Vec3(w, f.Velocity); w.Write(f.Yaw); w.Write(f.Pitch); w.Write(f.Roll); w.Write(f.Age); w.Write((byte)f.Mode); }
+        w.Write(v.GlideVelocity.HasValue);
+        if (v.GlideVelocity is { } g) Vec3(w, g);
     }
+
+    static FlightState Flight(BinaryReader r) =>
+        new(Vec3(r), Vec3(r), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), (FlightMode)r.ReadByte());
 
     public static WasdView ReadView(BinaryReader r)
     {
@@ -206,7 +276,12 @@ public static class Wire
         if (ver != Version) return WasdView.Empty;
         bool off = r.ReadBoolean();
         int refusals = r.ReadInt32();
-        return new WasdView(off, refusals, Ids(r), Ids(r), Ids(r), Ids(r));
+        return new WasdView(off, refusals, Ids(r), Ids(r), Ids(r), Ids(r))
+        {
+            Climbing = Climbs(r),
+            Flight = r.ReadBoolean() ? Flight(r) : null,
+            GlideVelocity = r.ReadBoolean() ? Vec3(r) : null,
+        };
     }
 }
 

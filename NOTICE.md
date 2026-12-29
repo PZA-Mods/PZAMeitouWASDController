@@ -13,5 +13,7 @@ version (see `LICENSE`). Distributed WITHOUT ANY WARRANTY; see the GNU General P
 - **Lib.Harmony** (MIT), supplied by MeitouClient at run time.
 
 ## Credits for ideas (no code taken)
+- **Xecular** (their own Meitou climbing): the idea of climbing here and how a pull-up should look, used with their OK. The code, the wall
+  finding and the movements in this mod are PZA's own.
 - **Direct Control for Kenshi** (smokefoolius, RE_Kenshi plugin, Steam Workshop 3737240806): the behaviour this mod
   follows (toggle, camera-relative W A S D, crisp stop, camera on the character), taken from its README and settings file only.

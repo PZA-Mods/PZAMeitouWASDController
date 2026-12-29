@@ -138,6 +138,13 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
             Counters.Add("ledge.nudge");
             Log.Line(Strings.Format("log.ledge_nudge", _tracker.Nudges, AboveGround(world, _combat, at) / 10f));
         }
+        if (_tracker.Landed && result.End == TumbleEnd.None)
+        {
+            // hurt as it hits the ground, not once it lies still (2026-12-28); the tumble goes on and may land again
+            float fell = TakeFall(_combat, _tracker, at);
+            if (fell > LedgeRules.SafeDrop)
+                Log.Line(Strings.Format("log.fall_hurt", _id.Slot, fell / 10f, Hurt(world, cold, slot, fell), _tracker.MaxDownSpeed / 10f));
+        }
         if (result.End is TumbleEnd.Rest or TumbleEnd.Timeout) result.Drop = GroundDrop(_combat, _tracker.StartY, at, result.Drop);
         if (result.End != TumbleEnd.None) Finish(world, cold, slot, result);
     }
@@ -244,7 +251,14 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
         return MathF.Max(0, startY - ground);
     }
 
-    /// <summary>How far the body's root is above Meitou's ragdoll ground under it (0 when there is no reading).</summary>
+    /// <summary>The height a landing hurts by (since the start or the last landing), taken from the tracker.</summary>
+    internal static float TakeFall(global::Meitou.Simulation.Combat.CombatSystem? combat, TumbleTracker tracker, Vector3 at)
+    {
+        float height = LedgeRules.DamageHeight(GroundDrop(combat, tracker.Top, at, MathF.Max(0, tracker.Top - at.Y)), tracker.AirDrop);
+        tracker.Took();
+        return height;
+    }
+
     /// <summary>How far the body's root is above the highest ground under it: Meitou's ragdoll ground or the walkable floor near the body
     /// (IWalkability.GroundHeight with the body's height: building floors too; play test 2026-11-20, a watchtower: the body lay on a floor
     /// "22.9 m above the ground" and was nudged three times). 0 when there is no reading.</summary>
@@ -269,7 +283,7 @@ public sealed class TumbleSystem : ITickSystem, IStateHashed
         Clear();
         _ended++;
         Counters.Add("ledge.end." + result.End.ToString().ToLowerInvariant());
-        // the height that hurts: the free-fall height of the fastest downward speed, at most the drop (LedgeRules.DamageHeight)
+        // what is left to hurt: landings already hurt as they happened, so usually nothing; a body that stopped where no ground is read
         float height = LedgeRules.DamageHeight(result.Drop, _tracker.AirDrop);
         string hurt = cold is null || result.End is not (TumbleEnd.Rest or TumbleEnd.Timeout) ? "-" : Hurt(world, cold, slot, height);
         Log.Line(Strings.Format("log.ledge_end", result.End, result.Drop / 10f, hurt, _tracker.MaxDownSpeed / 10f, height / 10f));

@@ -511,7 +511,7 @@ public static class AirCombatLink
         {
             // 0.12.3-strafe.7: on a vehicle-mounted gun (Gun Hauler / Flak Hauler), Foundry's Leave cannot unseat a VehicleFramework rider,
             // so the next tick re-assigns the gunner and snaps back into Gun view; leave the vehicle seat too when riding.
-            if (VehicleDrive.Role != RideRole.None) VehicleLink.Leave(session, who);
+            if (VehicleDrive.Role != RideRole.None) VehicleLink.Leave(SessionView.Of(session)!, who);
             if (Call(s_leave, [who], false))
             {
                 Counters.Add("gun.leave_asked");

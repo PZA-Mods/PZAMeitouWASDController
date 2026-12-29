@@ -15,6 +15,7 @@ public static class SoulsCombatLink
 {
     static bool s_resolved;
     static bool s_available;
+    static Relook s_look;
 
     static PropertyInfo? s_active, s_inFight, s_freeForm;
     static MethodInfo? s_sendLight, s_sendHeavy, s_sendHeavyRelease, s_sendBlock, s_sendParry;
@@ -60,14 +61,14 @@ public static class SoulsCombatLink
 
     static void EnsureResolved()
     {
-        if (s_resolved) return;
-        s_resolved = true;
+        if (s_resolved || !s_look.Due()) return;   // not there yet: look again at most every 10 s (it may load after this mod)
         try
         {
             var asm = AppDomain.CurrentDomain.GetAssemblies()
                 .FirstOrDefault(a => string.Equals(a.GetName().Name, "PZASoulsCombat", StringComparison.OrdinalIgnoreCase));
             var api = asm?.GetType("PZA.SoulsCombat.Meitou.SoulsCombatApi");
             if (api is null) return;
+            s_resolved = true;
 
             s_active = api.GetProperty("Active", BindingFlags.Public | BindingFlags.Static);
             s_inFight = api.GetProperty("InFight", BindingFlags.Public | BindingFlags.Static);
@@ -86,7 +87,7 @@ public static class SoulsCombatLink
             s_available = s_active is not null && s_inFight is not null && s_sendLight is not null && s_sendRoll is not null;
             if (s_available) Log.Line("WASD Control: PZASoulsCombat linked (native Souls gamepad controls enabled).");
         }
-        catch (Exception e) { Log.Exception("SoulsCombatLink.Resolve", e); }
+        catch (Exception e) { s_resolved = true; Log.Exception("SoulsCombatLink.Resolve", e); }
     }
 
     public static void Reset()

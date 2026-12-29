@@ -587,7 +587,7 @@ public static class Access
 
     /// <summary>The rig's bare terrain height (x, z), or null when this Meitou has no such field.</summary>
     public static Func<float, float, float>? Terrain(global::Meitou.Game.Host.Cameras.CameraRig rig) =>
-        AccessTools.Field(rig.GetType(), "_ground")?.GetValue(rig) as Func<float, float, float>;
+        (s_rigGround ??= AccessTools.Field(rig.GetType(), "_ground"))?.GetValue(rig) as Func<float, float, float>;
 
     /// <summary>
     /// The ground the over-the-shoulder eye keeps above at (x, z): the terrain and building floors (CameraRig.GroundAt), raised by a map feature
@@ -797,7 +797,10 @@ public static class Access
     }
 
     /// <summary>Meitou's build mode is on (0.33.0+ public ModFrame.BuildModeActive).</summary>
-    public static bool BuildModeOn(object player) => s_frameBuildMode;
+    public static bool BuildModeOn => s_frameBuildMode;
+
+    /// <summary>The offline check's only: build mode as the frame observer would report it.</summary>
+    internal static void SetBuildModeForCheck(bool on) => s_frameBuildMode = on;
 
     /// <summary>A build key goes down (BuildMode.BuildKey, as the keyboard's: , . - = [ ] held, Backspace undo).</summary>
     public static void BuildKey(object player, Key key)

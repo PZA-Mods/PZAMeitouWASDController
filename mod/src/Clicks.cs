@@ -23,8 +23,8 @@ public static class Clicks
     /// <summary>A right press in a view is being handled (PickedRightDown): its fallback move is refused.</summary>
     static bool s_rightDown;
 
-    /// <summary>The views' click rules apply: WASD Control on and a view on.</summary>
-    public static bool InView => Driver.On && Views.Current != View.Normal;
+    /// <summary>The views' click rules apply: WASD Control on and a view on (in build mode the view is aside: BuildPan).</summary>
+    public static bool InView => Driver.On && Views.Current != View.Normal && !BuildPan.On;
 
     #region Left click (PlayerInterface.MouseDown prefix, MouseUp prefix / postfix, Select prefix)
 

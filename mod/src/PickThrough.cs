@@ -28,7 +28,7 @@ public static class PickThrough
     {
         try
         {
-            if (!Driver.On || Views.Current == View.Normal) return;
+            if (!Clicks.InView) return;
             accept = Without(accept, Driver.ControlledId);
         }
         catch (Exception e)

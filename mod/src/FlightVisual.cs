@@ -118,7 +118,7 @@ public static class FlightVisual
 
         FlightState? state = world is not null && leadId is { } checkId && FlightSystem.Flying(world, checkId)
             ? FlightSystem.Now(world) : null;
-        WasdApi.PublishFlight(state is not null ? leadId : null, state);
+        if (world is not null) WasdApi.PublishFlight(state is not null ? leadId : null, state);   // a joined game: WasdApi.PublishJoined
 
         if (state is not { } fs)
         {
@@ -220,22 +220,25 @@ public static class FlightVisual
         catch { }
     }
 
+    static PropertyInfo? s_particlesProp;
+
     static object? TryParticles(object host)
     {
         if (!s_particlesLookedUp)
         {
-            s_particlesLookedUp = true;
-            s_gpuField = AccessTools.Field(host.GetType(), "Gpu");
+            s_gpuField ??= AccessTools.Field(host.GetType(), "Gpu");
             if (s_gpuField?.GetValue(host) is { } gpuObj)
             {
+                s_particlesLookedUp = true;
                 s_particlesField = AccessTools.Field(gpuObj.GetType(), "Particles");
-                var pType = s_particlesField?.FieldType ?? gpuObj.GetType().GetProperty("Particles")?.PropertyType;
+                s_particlesProp = s_particlesField is null ? gpuObj.GetType().GetProperty("Particles") : null;
+                var pType = s_particlesField?.FieldType ?? s_particlesProp?.PropertyType;
                 s_burstMethod = pType?.GetMethods(BindingFlags.Public | BindingFlags.Instance)
                     .FirstOrDefault(m => m.Name == "Burst" && m.GetParameters().Length >= 4 && m.GetParameters()[0].ParameterType == typeof(string));
             }
         }
         if (s_gpuField?.GetValue(host) is not { } gpu || s_burstMethod is null) return null;
-        return s_particlesField?.GetValue(gpu) ?? gpu.GetType().GetProperty("Particles")?.GetValue(gpu);
+        return s_particlesField?.GetValue(gpu) ?? s_particlesProp?.GetValue(gpu);
     }
 
     /// <summary>Spawns a ground dust ring (Dustkick01 + Dustkick_wisps) or water splash (Footsplashes01) via Meitou's ParticleRenderer.Burst.</summary>
