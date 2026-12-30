@@ -160,6 +160,11 @@ public sealed class DcSettings
     /// camera distance zoom option for over the shoulder ... By default it's just a bit close".</summary>
     [Setting(Strings.En.ShoulderDistanceLabel, Hint = Strings.En.ShoulderDistanceHint, Min = MinShoulderDistance, Max = MaxShoulderDistance, Step = ShoulderDistanceStep, SubGroup = Strings.En.ViewsGroup)]
     public double ShoulderDistance { get; set; } = Views.ShoulderDistance;
+    /// <summary>Mouse wheel / D-pad zoom in the close views (Discord 2026-12-30): Off = unchanged; Shoulder = mouse wheel zooms
+    /// over-the-shoulder distance (12-60) without leaving shoulder view; All views = same, plus scrolling in at min enters first person,
+    /// scrolling out at max enters the normal camera, and scrolling in at the normal camera's min zoom re-enters shoulder view.</summary>
+    [Setting(Strings.En.WheelZoomLabel, Hint = Strings.En.WheelZoomHint, Options = ["Off", "Shoulder", "All views"], SubGroup = Strings.En.ViewsGroup)]
+    public string WheelZoom { get; set; } = "Off";
     /// <summary>Mouse / stick forward looks down (flight style).</summary>
     [Setting(Strings.En.InvertLabel, Hint = Strings.En.InvertHint, SubGroup = Strings.En.ViewsGroup)]
     public bool InvertLook { get; set; }

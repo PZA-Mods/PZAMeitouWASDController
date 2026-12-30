@@ -33,6 +33,8 @@ public static class Strings
         public const string ShoulderHeightLabel = "Over-the-shoulder height";
         public const string ShoulderDistanceLabel = "Over-the-shoulder distance";
         public const string ShoulderDistanceHint = "How far behind your character the over-the-shoulder camera sits (default 20, about 2 m; 12 to 60, 1.2 to 6 m). Carrying someone adds its own 1.2 m on top.";
+        public const string WheelZoomLabel = "Wheel zoom";
+        public const string WheelZoomHint = "Off (default): the mouse wheel only zooms the normal camera. Shoulder: the mouse wheel (and D-pad up/down) zooms over-the-shoulder distance in and out (12 to 60) without entering first person or leaving shoulder view. All views: the same, plus scrolling in at the closest step enters first person, scrolling out at the farthest enters the normal camera, and scrolling in at the normal camera's closest zoom re-enters shoulder view.";
         public const string ShoulderHeightHint = "Vertical height of the over-the-shoulder camera above your character's feet (default 15, about 1.5 m). Raise it for a higher view or wider FOV.";
         public const string StrafeLabel = "Strafe";
         public const string StrafeHint = "Off: your character turns to face the way it walks, as before. Shoulder view: in the over-the-shoulder and first-person views, pushing to the side or back walks that way while your character keeps facing the camera, with the game's own combat side steps and back steps (arms up in a guard); a full run slows to a jog meanwhile. Always: the same with the game's camera too. In a fight the game's own footwork plays. Off by default. Aiming the Scrap Carbine (right mouse or LT held, or just after a shot) always faces the crosshair, whatever this says.";
@@ -135,6 +137,8 @@ public static class Strings
         ["setting.shoulder_height.hint"] = En.ShoulderHeightHint,
         ["setting.shoulder_distance.label"] = En.ShoulderDistanceLabel,
         ["setting.shoulder_distance.hint"] = En.ShoulderDistanceHint,
+        ["setting.wheel_zoom.label"] = En.WheelZoomLabel,
+        ["setting.wheel_zoom.hint"] = En.WheelZoomHint,
         ["setting.hardlandings.label"] = En.HardLandingsLabel,
         ["setting.hardlandings.hint"] = En.HardLandingsHint,
         ["log.landing"] = "WASD Control: landing: character {0} from the {1}: {2:0.0} m/s down, {3:0.0} m/s along -> {4} (severity {5:0.00}: down {6:0.00}, along {7:0.00}); {8} (tumble refused: {9}); Active Ragdoll: {10}.",

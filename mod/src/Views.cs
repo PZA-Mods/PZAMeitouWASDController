@@ -18,6 +18,9 @@ public enum View
 /// <summary>What the input asks of the views this control tick.</summary>
 public readonly record struct ViewInput(bool Z, bool N);
 
+/// <summary>The outcome of one mouse-wheel / D-pad zoom step when <see cref="DcSettings.WheelZoom"/> is on.</summary>
+public readonly record struct WheelZoomResult(View View, float Distance, bool Consumed);
+
 public static class Views
 {
     /// <summary>The view now (Normal while WASD Control is off).</summary>
@@ -119,6 +122,61 @@ public static class Views
     /// <summary>The eased tilt after <paramref name="dt"/> seconds; a gap over 0.2 s (a view just turned on) jumps straight there.</summary>
     public static float Ease(float shown, float target, float dt) =>
         dt <= 0 ? shown : dt > 0.2f ? target : target + (shown - target) * MathF.Exp(-dt / EaseSeconds);
+
+    /// <summary>World units moved per mouse-wheel notch (0.4 m: ~12 notches across 12..60).</summary>
+    public const float WheelStepUnits = 4f;
+    /// <summary>Strategy camera distance at or below which scrolling in under "All views" enters over-the-shoulder view (Meitou's MinDistance is 10).</summary>
+    public const float NormalToShoulderDistance = 16f;
+
+    static float s_shownDistance = ShoulderDistance;
+    static long s_distAt;
+
+    /// <summary>Once a frame (shoulder view on): eases the displayed shoulder distance toward <paramref name="target"/> so wheel notches glide.</summary>
+    public static float EaseDistance(float target)
+    {
+        float clamped = float.IsFinite(target)
+            ? Math.Clamp(target, (float)DcSettings.MinShoulderDistance, (float)DcSettings.MaxShoulderDistance)
+            : ShoulderDistance;
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        float dt = s_distAt == 0 ? 1 : (float)System.Diagnostics.Stopwatch.GetElapsedTime(s_distAt, now).TotalSeconds;
+        s_distAt = now;
+        s_shownDistance = Ease(s_shownDistance, clamped, dt);
+        return s_shownDistance;
+    }
+
+    /// <summary>
+    /// Pure wheel-zoom transition (Discord 2026-12-30):
+    /// - "Off": never consumes.
+    /// - "Shoulder": zooms shoulder distance in [MinShoulderDistance, MaxShoulderDistance] while in Shoulder view; never enters First or Normal.
+    /// - "All views": the same, plus scroll in at min enters First, scroll out from First enters Shoulder at min, scroll out at max enters Normal,
+    ///   and scroll in from Normal at/below <see cref="NormalToShoulderDistance"/> enters Shoulder at max.
+    /// Positive <paramref name="wheel"/> zooms in (away from user, matching <see cref="Meitou.Game.Host.Input.TickInput.Wheel"/>).
+    /// </summary>
+    public static WheelZoomResult WheelStep(View current, float shoulderDistance, float wheel, string? mode, float normalDistance = 100f)
+    {
+        float min = (float)DcSettings.MinShoulderDistance, max = (float)DcSettings.MaxShoulderDistance;
+        float d = float.IsFinite(shoulderDistance) ? Math.Clamp(shoulderDistance, min, max) : ShoulderDistance;
+        if (mode is not ("Shoulder" or "All views") || !float.IsFinite(wheel) || MathF.Abs(wheel) < 1e-4f || current == View.Gun)
+            return new(current, d, false);
+
+        bool all = mode == "All views";
+        if (current == View.Shoulder)
+        {
+            if (wheel > 0 && all && d <= min + 0.01f) return new(View.First, min, true);
+            if (wheel < 0 && all && d >= max - 0.01f) return new(View.Normal, max, true);
+            float next = Math.Clamp(MathF.Round(d - wheel * WheelStepUnits), min, max);
+            return new(View.Shoulder, next, true);
+        }
+        if (current == View.First)
+        {
+            if (!all) return new(View.First, d, false);
+            return wheel < 0 ? new(View.Shoulder, min, true) : new(View.First, d, true);
+        }
+        if (current == View.Normal && all && wheel > 0 && float.IsFinite(normalDistance) && normalDistance <= NormalToShoulderDistance)
+            return new(View.Shoulder, max, true);
+
+        return new(current, d, false);
+    }
 
     /// <summary>The next view: Z toggles over-the-shoulder, N first person (each from any view).</summary>
     public static View Next(View current, ViewInput i)

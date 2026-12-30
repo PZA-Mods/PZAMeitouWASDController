@@ -72,6 +72,11 @@ public static class Access
     static volatile object? s_lastLoop;
     /// <summary>ActionState.Set(action, held, pressed, released) (internal).</summary>
     public static Action<ActionState, InputAction, bool, bool, bool> SetAction = null!;
+    /// <summary>TickInput.Wheel setter (internal): clears consumed wheel notches so the strategy camera does not drift behind a close view.</summary>
+    static Action<TickInput, float>? s_setWheel;
+
+    /// <summary>Clears <see cref="TickInput.Wheel"/> when the close-view wheel zoom consumed it.</summary>
+    public static void ClearWheel(TickInput input) => s_setWheel?.Invoke(input, 0f);
 
     /// <summary>Resolves everything; returns what is missing (empty = all there).</summary>
     public static List<string> ResolveAll()
@@ -128,6 +133,9 @@ public static class Access
         var set = AccessTools.Method(typeof(ActionState), "Set", [typeof(InputAction), typeof(bool), typeof(bool), typeof(bool)]);
         if (set is null) missing.Add("method ActionState.Set");
         else SetAction = AccessTools.MethodDelegate<Action<ActionState, InputAction, bool, bool, bool>>(set);
+
+        var setWheel = AccessTools.PropertySetter(typeof(TickInput), nameof(TickInput.Wheel));
+        if (setWheel is not null) s_setWheel = AccessTools.MethodDelegate<Action<TickInput, float>>(setWheel);
 
         return missing;
     }

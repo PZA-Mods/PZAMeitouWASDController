@@ -156,8 +156,27 @@ public static class Driver
 
         ClearMoves(state);
         if (sv is null) return;   // no world yet (the title screen, the offline check)
+        if (!editing && input.Wheel != 0 && Settings.WheelZoom != "Off"
+            && !Look.WindowOpen(Player!) && !Access.ContextMenuOpen(Player!) && !ConversationPad.Open(sv)
+            && !SquadWheel.IsOpen && !ScreenWheel.IsOpen && !OrdersDial.IsOpen
+            && ApplyWheelZoom(sv.Camera.Strategy.Distance, input.Wheel))
+        {
+            Access.ClearWheel(input);
+        }
         if (pad.Connected) ApplyPad(pad, sv, state);
         Look.Turn(sv, state);
+    }
+
+    /// <summary>Applies one wheel / D-pad zoom step when <see cref="DcSettings.WheelZoom"/> is on; true when consumed.</summary>
+    static bool ApplyWheelZoom(float normalDistance, float notches)
+    {
+        var r = Views.WheelStep(Views.Current, (float)Settings.ShoulderDistance, notches, Settings.WheelZoom, normalDistance);
+        if (!r.Consumed) return false;
+        if (Math.Abs(r.Distance - Settings.ShoulderDistance) > 0.01)
+            SetSetting(nameof(DcSettings.ShoulderDistance), (double)r.Distance);
+        if (r.View != Views.Current) Views.Set(r.View, ShowNotice);
+        Counters.Add("view.wheel_zoom");
+        return true;
     }
 
     /// <summary>Takes the four camera moves out of this tick.</summary>
@@ -874,8 +893,8 @@ public static class Driver
         if (!BuildPad.On && !s_pzaWindowTop && !(CatsLink.Picking && CatsLink.HasPad))   // in build mode the D-pad is height, slope and floor (BuildPad); in a PZA window its buttons (MenuNav)
         {
             // D-pad up / down zoom, except with a window open (a PZA window's list, a trade: the camera stays; play test 2026-11-20)
-            if (!window && !CatsLink.Aiming && Pad.WasPressed(PadButton.DPadUp)) rig.Zoom(1);   // CATS aiming: the D-pad steps the part
-            if (!window && !CatsLink.Aiming && Pad.WasPressed(PadButton.DPadDown)) rig.Zoom(-1);
+            if (!window && !CatsLink.Aiming && Pad.WasPressed(PadButton.DPadUp) && !ApplyWheelZoom(rig.Distance, 1f)) rig.Zoom(1);   // CATS aiming: the D-pad steps the part
+            if (!window && !CatsLink.Aiming && Pad.WasPressed(PadButton.DPadDown) && !ApplyWheelZoom(rig.Distance, -1f)) rig.Zoom(-1);
             // D-pad left / right: Meitou's speeds, with slow motion one step below 1x (0.10.2, DpadSlow)
             foreach (var (button, left) in new[] { (PadButton.DPadLeft, true), (PadButton.DPadRight, false) })
             {
@@ -1102,7 +1121,7 @@ public static class Driver
         FirstPersonArms.Frame(s_runLift > 0.01f && Views.Current == View.First ? FirstPersonArms.KeyOf(id) : null, s_runLift);   // the swinging arms stay low
         var (target, distance) = Views.Pose(Views.Current, feet, head, camera.Yaw, pitch, Keys.ShoulderSign, carrying,
             (float)Settings.ShoulderHeight, camera.FieldOfView, (x, z) => Access.ShoulderGroundAt(session.Camera, x, z, groundRefY), s_runLift,
-            (float)Settings.ShoulderDistance);
+            Views.EaseDistance((float)Settings.ShoulderDistance));
         camera.Target = target;
         camera.Distance = distance;
         // 0.12.2-test.4: the eye this frame (the rig places it at target + back x distance), for a manned gun's aim in this view (AirCombatLink)
