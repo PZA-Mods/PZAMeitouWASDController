@@ -27,6 +27,8 @@ public static class Strings
         public const string FirstFovLabel = "First-person field of view";
         public const string FirstPersonHideHeadLabel = "Hide head in first person";
         public const string FirstPersonHideHeadHint = "On (default): hides your steered character's head, hair and hats in first-person view so they never clip the camera. Off: leaves the head drawn.";
+        public const string FirstPersonHideBackpackLabel = "Hide backpack in first person";
+        public const string FirstPersonHideBackpackHint = "On (default): hides your steered character's worn backpack in first-person view so its frame, bedroll or lamp never blocks the camera. Off: leaves the backpack drawn.";
         public const string FirstFovHint = "How wide the first-person view sees, in degrees (the game's camera is 45 from Meitou 0.27, 50 before; about 90 gives a wide view, good for aiming). Photo mode and PZA's Camera keep their own lens.";
         public const string ShoulderHeightLabel = "Over-the-shoulder height";
         public const string ShoulderDistanceLabel = "Over-the-shoulder distance";
@@ -127,6 +129,8 @@ public static class Strings
         ["setting.firstfov.hint"] = En.FirstFovHint,
         ["setting.fp_hide_head.label"] = En.FirstPersonHideHeadLabel,
         ["setting.fp_hide_head.hint"] = En.FirstPersonHideHeadHint,
+        ["setting.fp_hide_backpack.label"] = En.FirstPersonHideBackpackLabel,
+        ["setting.fp_hide_backpack.hint"] = En.FirstPersonHideBackpackHint,
         ["setting.shoulder_height.label"] = En.ShoulderHeightLabel,
         ["setting.shoulder_height.hint"] = En.ShoulderHeightHint,
         ["setting.shoulder_distance.label"] = En.ShoulderDistanceLabel,

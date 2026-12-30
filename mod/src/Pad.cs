@@ -37,6 +37,7 @@ public static class Pad
     public const double ArmTimeoutSeconds = 3;
 
     static Glfw? s_glfw;
+    static bool s_mappingsLoaded;
     static int s_slot = -1;
     static long s_lastSearch;
     static long s_slotSince;
@@ -44,10 +45,24 @@ public static class Pad
     static string s_name = "";
     static PadGate s_gate = new();
     static bool s_neverIdleLogged;
+    /// <summary>The mod's folder, for an optional user-supplied gamecontrollerdb.txt next to the DLL.</summary>
+    public static string ModFolder = "";
     /// <summary>Slots dropped this session (noise, or on Steam's ignore list), until the pad is unplugged.</summary>
     static readonly HashSet<int> s_dropped = [];
     /// <summary>Slots that timed out waiting for idle while another pad was present (deprioritised, never permanently blacklisted).</summary>
     static readonly HashSet<int> s_busy = [];
+    /// <summary>Unmapped joystick GUIDs already logged this session (once per GUID).</summary>
+    static readonly HashSet<string> s_unmappedLogged = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Extra SDL_GameControllerDB (zlib licence) mappings fed to GLFW on startup for controllers newer than Meitou's bundled GLFW database.
+    /// Players can also add mappings via the SDL_GAMECONTROLLERCONFIG environment variable or a gamecontrollerdb.txt file in the mod folder.
+    /// </summary>
+    public static readonly string[] BuiltInMappings =
+    [
+        // 8BitDo Ultimate 2 Wireless (USB dongle, 2dc8:310b) on Linux (issue #1, SDL_GameControllerDB).
+        "03000000c82d00000b31000014010000,8BitDo Ultimate 2,a:b0,b:b1,back:b6,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b8,leftshoulder:b4,leftstick:b9,lefttrigger:a2,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b10,righttrigger:a5,rightx:a3,righty:a4,start:b7,x:b2,y:b3,platform:Linux,",
+    ];
 
     /// <summary>The buttons that went down this reading (edges), as bits of PadButton.</summary>
     public static uint Pressed { get; private set; }
@@ -82,6 +97,11 @@ public static class Pad
     static PadState ReadRaw()
     {
         var glfw = s_glfw ??= Glfw.GetApi();
+        if (!s_mappingsLoaded)
+        {
+            s_mappingsLoaded = true;
+            LoadMappings(glfw);
+        }
         ForgetUnplugged(glfw);
         if (s_slot < 0 && !Search(glfw)) return PadState.None;
 
@@ -253,7 +273,22 @@ public static class Pad
         {
             for (int jid = 0; jid <= 15; jid++)
             {
-                if (s_dropped.Contains(jid) || (pass == 0 && s_busy.Contains(jid)) || !glfw.JoystickPresent(jid) || !glfw.JoystickIsGamepad(jid)) continue;
+                if (s_dropped.Contains(jid) || (pass == 0 && s_busy.Contains(jid)) || !glfw.JoystickPresent(jid)) continue;
+                if (!glfw.JoystickIsGamepad(jid))
+                {
+                    if (pass == 0)
+                    {
+                        string guid = glfw.GetJoystickGUID(jid) ?? "";
+                        string key = guid.Length > 0 ? guid : "slot:" + jid;
+                        if (s_unmappedLogged.Add(key))
+                        {
+                            string jname = glfw.GetJoystickName(jid) ?? "?";
+                            Log.Line($"WASD Control: joystick '{jname}' (slot {jid}, guid {guid}) has no GLFW gamepad mapping; set SDL_GAMECONTROLLERCONFIG or place gamecontrollerdb.txt in the mod folder.");
+                            Counters.Add("pad.unmapped");
+                        }
+                    }
+                    continue;
+                }
 
                 string name = glfw.GetGamepadName(jid) ?? "?";
                 if (UsbIds(glfw.GetJoystickGUID(jid)) is { } ids && ignored.Contains(ids))
@@ -308,6 +343,54 @@ public static class Pad
     {
         string t = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text[2..] : text;
         return int.TryParse(t, System.Globalization.NumberStyles.HexNumber, null, out int v) ? v : null;
+    }
+
+    /// <summary>Combines built-in, SDL_GAMECONTROLLERCONFIG and gamecontrollerdb.txt mapping lines (pure: check and fuzzer).</summary>
+    public static string CollectMappings(string? envConfig, string? dbFileText, out int count)
+    {
+        var lines = new List<string>();
+        static void AddLines(List<string> dst, string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            foreach (string raw in text.Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#') continue;
+                dst.Add(line);
+            }
+        }
+        foreach (string builtIn in BuiltInMappings) AddLines(lines, builtIn);
+        AddLines(lines, envConfig);
+        AddLines(lines, dbFileText);
+        count = lines.Count;
+        return count == 0 ? "" : string.Join("\n", lines) + "\n";
+    }
+
+    static void LoadMappings(Glfw glfw)
+    {
+        try
+        {
+            string? env = Environment.GetEnvironmentVariable("SDL_GAMECONTROLLERCONFIG");
+            string? db = null;
+            string dbPath = string.IsNullOrEmpty(ModFolder) ? "" : Path.Combine(ModFolder, "gamecontrollerdb.txt");
+            if (dbPath.Length > 0 && File.Exists(dbPath))
+            {
+                try { db = File.ReadAllText(dbPath); }
+                catch (Exception e) { Log.Exception("pad gamecontrollerdb.txt", e); }
+            }
+            string combined = CollectMappings(env, db, out int count);
+            if (count == 0) return;
+            bool ok = glfw.UpdateGamepadMappings(combined);
+            var sources = new List<string> { "built-in" };
+            if (!string.IsNullOrWhiteSpace(env)) sources.Add("SDL_GAMECONTROLLERCONFIG");
+            if (!string.IsNullOrWhiteSpace(db)) sources.Add("gamecontrollerdb.txt");
+            Log.Line($"WASD Control: loaded {count} gamepad mapping(s) ({string.Join(" + ", sources)}): {(ok ? "ok" : "rejected by GLFW")}");
+            Counters.Add(ok ? "pad.mappings_loaded" : "pad.mappings_failed");
+        }
+        catch (Exception e)
+        {
+            Log.Exception("pad mappings", e);
+        }
     }
 
     /// <summary>The dead zone, then the rest rescaled to 0..1 and capped at length 1 (a square stick's corners read over 1).</summary>

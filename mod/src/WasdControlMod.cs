@@ -13,6 +13,7 @@ public sealed class WasdControlMod : IMod
     {
         Log.Sink = LogWriter.To(context.Log);   // never on the game's own threads
         Log.Direct = context.Log;
+        Pad.ModFolder = context.Folder;
         foreach (var line in Strings.InitLanguage(context.Folder, global::Meitou.Localisation.Loc.Language?.Code ?? "en")) Log.Line("WASD Control: " + line);
         Driver.Group = context.AddSettings(Driver.Settings);   // saved values are applied before this returns
         // Meitou keeps a value only when the Settings page changes it (before 0.22.2): the window's places, its Keys tab and every other value

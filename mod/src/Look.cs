@@ -82,6 +82,7 @@ public static class Look
     {
         if (Driver.FrontendNow) return true;   // the title menu and its screens: A and B as in a window (Driver.FrontendPad)
         if (CatsLink.Picking) return true;   // PZA's CATS's picking: the plaques are clicked with the pointer (CatsLink)
+        if (ModPopup.Open(player)) return true;   // another mod's popup overlay (e.g. Execution's "Violence..." menu): cursor + A click + D-pad step
         foreach (var s in Access.OpenScreens(player)) if (IsCursorWindow(s)) return true;
         return Access.SettingsPanelOpen();   // Meitou's settings panel (0.10.1): the pointer, A and B as in a window
     }

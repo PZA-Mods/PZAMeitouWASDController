@@ -101,6 +101,10 @@ public sealed class DcSettings
     [Setting(Strings.En.FirstPersonHideHeadLabel, Hint = Strings.En.FirstPersonHideHeadHint, Options = ["On", "Off"])]
     public string FirstPersonHideHead { get; set; } = "On";
 
+    /// <summary>First-person backpack hiding (issue #2): On hides the steered character's worn backpack while in first person.</summary>
+    [Setting(Strings.En.FirstPersonHideBackpackLabel, Hint = Strings.En.FirstPersonHideBackpackHint, Options = ["On", "Off"])]
+    public string FirstPersonHideBackpack { get; set; } = "On";
+
     /// <summary>Strafe (2026-12-06; a player's request, MM-0211): a push to the side or back walks that way while the character
     /// keeps facing the camera, with the game's combat side step and back shuffle (StrafeSystem); a full run is capped at jog meanwhile. Off (the
     /// default), Shoulder view (over the shoulder and first person) or Always (the game's camera too). Fights keep the game's own footwork.</summary>

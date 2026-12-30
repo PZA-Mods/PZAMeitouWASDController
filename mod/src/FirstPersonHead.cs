@@ -23,20 +23,21 @@ public static class FirstPersonHead
 {
     /// <summary>The renderer's Headless instance flag (CharacterShaders.Headless, 1 &lt;&lt; 28); read by name at start, this value without it.</summary>
     static uint s_headlessFlag = 1u << 28;
-    /// <summary>The steered character's CharacterAsset while its head is hidden, else null (set on the host thread, read on the render threads).</summary>
+    /// <summary>The steered character's CharacterAsset while its head or backpack is hidden, else null (set on the host thread, read on the render threads).</summary>
     static volatile object? s_asset;
+    static volatile bool s_hideHead = true, s_hideBackpack;
     /// <summary>When s_asset was last set (Environment.TickCount64): a mark not renewed for HoldMs is ignored, so a frame that returned before
     /// Frame (first person left, a Kit shot, WASD off, no character) shows the head again at once.</summary>
     static long s_setAt;
     public const long HoldMs = 200;
 
-    /// <summary>The asset whose head is hidden now (null: none), with the mark's age checked.</summary>
+    /// <summary>The asset whose head or backpack is hidden now (null: none), with the mark's age checked.</summary>
     static object? Hidden => s_asset is { } a && Fresh(Interlocked.Read(ref s_setAt), Environment.TickCount64) ? a : null;
 
     /// <summary>Whether a mark set at <paramref name="setAt"/> still holds at <paramref name="now"/> (pure: the check and the fuzzer).</summary>
     public static bool Fresh(long setAt, long now) => now - setAt >= 0 && now - setAt < HoldMs;
     static FieldInfo? s_states, s_stateAsset;
-    static Func<object, bool>? s_getShared, s_getIsBody, s_getOnHead;
+    static Func<object, bool>? s_getShared, s_getIsBody, s_getOnHead, s_getIsBackpack;
     static MethodInfo? s_drawKey;
     static MemberInfo? s_drawKeyVia;
 
@@ -61,9 +62,11 @@ public static class FirstPersonHead
         var fShared = AccessTools.Field(part, "Shared");
         var fIsBody = AccessTools.Field(part, "IsBody");
         var fOnHead = AccessTools.Field(part, "OnHead");
+        var fSlot = AccessTools.Field(part, "Slot");
         s_getShared = fShared is null ? null : CompileBoolField(part, fShared);
         s_getIsBody = fIsBody is null ? null : CompileBoolField(part, fIsBody);
         s_getOnHead = fOnHead is null ? null : CompileBoolField(part, fOnHead);
+        s_getIsBackpack = fSlot is null ? null : CompileSlotEquals(part, fSlot, "Backpack");
         s_states = AccessTools.Field(renderer, "_states");
         var live = AccessTools.Inner(renderer, "Live");
         var fLiveAsset = live is null ? null : AccessTools.Field(live, "Asset");
@@ -84,7 +87,9 @@ public static class FirstPersonHead
                 || AccessTools.Method(renderer, "Update", [typeof(System.Numerics.Vector3)]) is not { } update)
                 return "first person head: OFF (CharacterRenderer.Update / AssetPart members not found): the head stays drawn";
             harmony.Patch(update, prefix: new HarmonyMethod(typeof(FirstPersonHead), nameof(UpdatePrefix)));
-            return "first person head: hides skinned head and gear + hats and helmets on a head bone (CharacterAsset.Rows, Meitou 0.47+)";
+            return s_getIsBackpack is not null
+                ? "first person head: hides skinned head and gear + hats and helmets on a head bone + backpacks (CharacterAsset.Rows, Meitou 0.47+)"
+                : "first person head: hides skinned head and gear + hats and helmets on a head bone (CharacterAsset.Rows, Meitou 0.47+)";
         }
         if (AccessTools.Method(renderer, "HiddenFlags") is { } flags && s_getShared is not null && s_getIsBody is not null)
         {
@@ -107,7 +112,7 @@ public static class FirstPersonHead
     /// <summary>CharacterRenderer.Update prefix (Meitou 0.47+): the marks follow the look hidden now, its age checked, before parts are placed.</summary>
     static void UpdatePrefix()
     {
-        try { HeadRows.Sync(Hidden); }
+        try { HeadRows.Sync(Hidden, s_hideHead, s_hideBackpack); }
         catch (Exception e)
         {
             s_asset = null;
@@ -122,6 +127,7 @@ public static class FirstPersonHead
         static uint s_severed;
         static object? s_on;                  // the look marked now
         static Array? s_marked;               // its rows as marked: a look sealed again gets new ones
+        static bool s_onHead, s_onBackpack;   // which hides produced s_added
         static readonly List<(int Row, uint Hidden, uint Traits)> s_added = [];   // only the bits this mod set, to take the same ones off again
 
         /// <summary>Null: ready. "": this Meitou has no Rows (before 0.47). Else what is not as expected.</summary>
@@ -143,16 +149,17 @@ public static class FirstPersonHead
         }
 
         /// <summary>Marks <paramref name="asset"/>'s rows (null: none) and unmarks the ones marked before.</summary>
-        internal static void Sync(object? asset)
+        internal static void Sync(object? asset, bool hideHead = true, bool hideBackpack = false)
         {
+            if (asset is not null && !hideHead && !hideBackpack) asset = null;
             if (asset is null && s_on is null) return;
             var rows = asset is null ? null : s_rows!.GetValue(asset) as Array;
-            if (ReferenceEquals(asset, s_on) && ReferenceEquals(rows, s_marked)) return;
+            if (ReferenceEquals(asset, s_on) && ReferenceEquals(rows, s_marked) && hideHead == s_onHead && hideBackpack == s_onBackpack) return;
 
             if (s_marked is { } old)
                 foreach (var (i, hidden, traits) in s_added) Change(old, i, hidden, traits, on: false);
             s_added.Clear();
-            (s_on, s_marked) = (asset, rows);
+            (s_on, s_marked, s_onHead, s_onBackpack) = (asset, rows, hideHead, hideBackpack);
             if (rows is null) return;
 
             for (int i = 0; i < rows.Length; i++)
@@ -160,8 +167,13 @@ public static class FirstPersonHead
                 object row = rows.GetValue(i)!;
                 if (s_part!.GetValue(row) is not { } part) continue;
                 uint hidden = 0, traits = 0;
-                if (s_getIsBody!(part) || s_getShared!(part)) hidden = s_headlessFlag & ~(uint)s_hidden!.GetValue(row)!;
-                else if (s_getOnHead!(part)) traits = s_severed & ~Convert.ToUInt32(s_traits!.GetValue(row));
+                if (hideBackpack && s_getIsBackpack is not null && s_getIsBackpack(part))
+                    traits = s_severed & ~Convert.ToUInt32(s_traits!.GetValue(row));
+                else if (hideHead)
+                {
+                    if (s_getIsBody!(part) || s_getShared!(part)) hidden = s_headlessFlag & ~(uint)s_hidden!.GetValue(row)!;
+                    else if (s_getOnHead!(part)) traits = s_severed & ~Convert.ToUInt32(s_traits!.GetValue(row));
+                }
                 if ((hidden | traits) == 0) continue;
                 Change(rows, i, hidden, traits, on: true);
                 s_added.Add((i, hidden, traits));
@@ -184,15 +196,38 @@ public static class FirstPersonHead
         return Expression.Lambda<Func<object, bool>>(Expression.Field(Expression.Convert(p, owner), field), p).Compile();
     }
 
-    /// <summary>Driver.OnFrame (host thread): the steered character's asset while the head should be hidden, else nothing.</summary>
-    internal static void Frame(object host, bool wanted, global::Meitou.Simulation.CharacterId lead)
+    static Func<object, bool>? CompileSlotEquals(Type owner, FieldInfo field, string enumName)
     {
-        if (!wanted)
+        var ft = field.FieldType;
+        var enumType = Nullable.GetUnderlyingType(ft) ?? ft;
+        if (!enumType.IsEnum || !Enum.TryParse(enumType, enumName, out object? value)) return null;
+        var p = Expression.Parameter(typeof(object), "o");
+        var access = Expression.Field(Expression.Convert(p, owner), field);
+        Expression body;
+        if (Nullable.GetUnderlyingType(ft) is not null)
+        {
+            var hasVal = Expression.Property(access, "HasValue");
+            var val = Expression.Property(access, "Value");
+            body = Expression.AndAlso(hasVal, Expression.Equal(val, Expression.Constant(value, enumType)));
+        }
+        else body = Expression.Equal(access, Expression.Constant(value, enumType));
+        return Expression.Lambda<Func<object, bool>>(body, p).Compile();
+    }
+
+    /// <summary>Driver.OnFrame (host thread): the steered character's asset while its head or backpack should be hidden, else nothing.</summary>
+    internal static void Frame(object host, bool wanted, global::Meitou.Simulation.CharacterId lead) => Frame(host, wanted, false, lead);
+
+    internal static void Frame(object host, bool hideHead, bool hideBackpack, global::Meitou.Simulation.CharacterId lead)
+    {
+        if (!hideHead && !hideBackpack)
         {
             s_asset = null;
+            s_hideHead = s_hideBackpack = false;
             return;
         }
         var asset = AssetOf(host, lead);
+        s_hideHead = hideHead;
+        s_hideBackpack = hideBackpack;
         s_asset = asset;
         Interlocked.Exchange(ref s_setAt, Environment.TickCount64);
         Counters.Add(asset is null ? "fp.head_no_asset" : "fp.head_hidden");
@@ -221,7 +256,7 @@ public static class FirstPersonHead
     /// <summary>HiddenFlags postfix: the steered character's body and skinned gear drawn headless (zero-alloc fast path when idle).</summary>
     static void FlagsPostfix(object part, object asset, ref uint __result)
     {
-        if (s_asset is null || !ReferenceEquals(asset, s_asset)) return;
+        if (!s_hideHead || s_asset is null || !ReferenceEquals(asset, s_asset)) return;
         if (!Fresh(Interlocked.Read(ref s_setAt), Environment.TickCount64)) return;
         if (s_getIsBody!(part) || s_getShared!(part)) __result |= s_headlessFlag;
     }
@@ -243,7 +278,8 @@ public static class FirstPersonHead
             if (!__result || s_asset is null) return;
             if (!ReferenceEquals(s_getAsset!(in __1), s_asset)) return;
             if (!Fresh(Interlocked.Read(ref s_setAt), Environment.TickCount64)) return;
-            if (s_getOnHead!(__0) && !s_getShared!(__0) && !s_getIsBody!(__0)) __result = false;
+            if (s_hideBackpack && s_getIsBackpack is not null && s_getIsBackpack(__0)) { __result = false; return; }
+            if (s_hideHead && s_getOnHead!(__0) && !s_getShared!(__0) && !s_getIsBody!(__0)) __result = false;
         }
     }
 }

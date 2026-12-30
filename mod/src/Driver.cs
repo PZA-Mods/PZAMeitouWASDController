@@ -256,6 +256,12 @@ public static class Driver
         string? pzaTop = MenuNav.PzaTop(Access.OpenScreens(Player!));
         s_pzaWindowTop = pzaTop is not null;
         if (pzaTop is not null) MenuNav.WindowTick(Player!, pzaTop, pad);
+        // another mod's popup overlay (issue #3, e.g. Execution's "Violence..." menu): D-pad up/down step its buttons; stick + A + B via PadPointer/PadClicks
+        if (pzaTop is null && ModPopup.StepPad(Player!, pad))
+        {
+            PadClicks();
+            return;
+        }
         // LB + RB together (0.10): the Orders dial; while the chord is on, neither bumper's own tap or dial happens.
         bool mayDial = !window && !Access.ContextMenuOpen(Player!);
         // A conversation (2026-11-20): D-pad up / down choose a reply, A says it (ConversationPad); B, the stick and the clicks as in a window
@@ -1056,7 +1062,11 @@ public static class Driver
         }
 
         var camera = Access.HostCamera(host);
-        FirstPersonHead.Frame(host, !FirstPersonHead.TestOff && FirstPersonHead.Wanted(On, Views.Current, CameraFlick.Api.ShotBusy(), Access.PhotoModeActive(session.Camera), Settings.FirstPersonHideHead), id);
+        bool kitShot = CameraFlick.Api.ShotBusy(), photo = Access.PhotoModeActive(session.Camera);
+        FirstPersonHead.Frame(host,
+            !FirstPersonHead.TestOff && FirstPersonHead.Wanted(On, Views.Current, kitShot, photo, Settings.FirstPersonHideHead),
+            !FirstPersonHead.TestOff && FirstPersonHead.Wanted(On, Views.Current, kitShot, photo, Settings.FirstPersonHideBackpack),
+            id);
         if (Views.Current != View.Normal)
             ViewLens.Frame(camera, CarbineRules.Lens((Views.Current == View.First ? Settings.FirstFov : Settings.ShoulderFov) + flightFov, CarbineLink.AdsShare));
         var feet = Access.DrawnPosition(host, Access.Tracked(host, lead));

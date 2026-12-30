@@ -278,17 +278,50 @@ public static class Access
 
     static object? OpenMenu(object player) => s_contextWindow.GetValue(player) is { } cm ? s_openMenu.GetValue(cm) : null;
 
+    static PropertyInfo? s_menuVerbs, s_menuAt, s_menuBeside;
+    static bool s_menuPropsBound;
+
+    static void BindMenuProps(object menu)
+    {
+        if (s_menuPropsBound) return;
+        s_menuPropsBound = true;
+        var t = menu.GetType();
+        s_menuVerbs = t.GetProperty("Verbs");
+        s_menuAt = t.GetProperty("At");
+        s_menuBeside = t.GetProperty("Beside");
+    }
+
+    static int VerbCount(object? menu) =>
+        menu is not null && s_menuVerbs?.GetValue(menu) is System.Collections.ICollection v ? v.Count : 0;
+
+    /// <summary>How many verbs the open menu has in its main and optional left-side Beside panels (0, 0 without one).</summary>
+    public static (int Main, int Beside) ContextMenuCounts(object player)
+    {
+        if (OpenMenu(player) is not { } m) return (0, 0);
+        BindMenuProps(m);
+        int main = VerbCount(m);
+        int beside = s_menuBeside is not null ? VerbCount(s_menuBeside.GetValue(m)) : 0;
+        return (main, beside);
+    }
+
     /// <summary>How many verbs the open menu has (0 without one).</summary>
-    public static int ContextMenuRows(object player) =>
-        OpenMenu(player) is { } m && m.GetType().GetProperty("Verbs")?.GetValue(m) is System.Collections.ICollection v ? v.Count : 0;
+    public static int ContextMenuRows(object player) => ContextMenuCounts(player).Main;
 
     /// <summary>Where the open menu was opened (its layout's anchor), or null.</summary>
-    public static Vector2? ContextMenuAt(object player) =>
-        OpenMenu(player) is { } m && m.GetType().GetProperty("At")?.GetValue(m) is Vector2 at ? at : null;
+    public static Vector2? ContextMenuAt(object player)
+    {
+        if (OpenMenu(player) is not { } m) return null;
+        BindMenuProps(m);
+        return s_menuAt?.GetValue(m) is Vector2 at ? at : null;
+    }
 
-    /// <summary>Gives verb <paramref name="row"/> of the open menu and closes it (the game's own pick).</summary>
-    public static void ContextMenuPick(object player, int row) =>
-        s_contextAction.Invoke(s_contextWindow.GetValue(player), [row.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+    /// <summary>Gives verb <paramref name="row"/> of the open menu (or its Beside panel when <paramref name="beside"/> is true) and closes it.</summary>
+    public static void ContextMenuPick(object player, int row, bool beside = false)
+    {
+        ModPopup.NoteContextPick(player);
+        string arg = (beside ? "beside:" : "") + row.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        s_contextAction.Invoke(s_contextWindow.GetValue(player), [arg]);
+    }
 
     public static void ContextMenuClose(object player) => s_contextClose.Invoke(s_contextWindow.GetValue(player), []);
 
@@ -297,6 +330,18 @@ public static class Access
 
     /// <summary>Puts the interface's pointer at <paramref name="p"/> (its hover follows), as a mouse move does.</summary>
     public static void MovePointer(object player, Vector2 p) => s_mouseMove.Invoke(player, [p]);
+
+    /// <summary>Moves both the OS/loop cursor and the interface's pointer to <paramref name="uiPos"/> (in interface pixels).</summary>
+    public static void MoveCursorToUi(object player, Vector2 uiPos)
+    {
+        MovePointer(player, uiPos);
+        if (s_loop is null || LoopWindowCentre(s_loop) is not { } centre) return;
+        var (w, h) = UiSize(player);
+        if (w <= 0 || h <= 0) return;
+        var winPos = new Vector2(uiPos.X * (centre.X * 2f / w), uiPos.Y * (centre.Y * 2f / h));
+        CentrePointer(s_loop, winPos);
+        View(player)?.Input?.SetMousePosition(winPos.X, winPos.Y);
+    }
 
     #endregion
 
