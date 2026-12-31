@@ -18,6 +18,7 @@ public static class Look
     /// <summary>The mouse turns the view this frame (the last MouseLook answer).</summary>
     public static bool On => s_wasOn;
     static bool s_centrePending;
+    static bool s_hwMouseLogged;
 
     /// <summary>
     /// The mouse turns the view now: WASD Control on, a view on, the strategy camera (not the free one), no modal window, the interface not
@@ -157,6 +158,13 @@ public static class Look
         // 2026-11-17: "still relies on player to move the mouse first, then it snaps").
         Update();
         if (!s_wasOn || Driver.Player is not { } player) return;
+
+        if (!s_hwMouseLogged && Access.HardwareMouse(gameLoop) == true)
+        {
+            s_hwMouseLogged = true;
+            Counters.Add("look.hardware_mouse");
+            Log.Line("WASD Control: Meitou's Hardware mouse is ON; Meitou uses the Windows cursor instead of its software pointer, so the close-view crosshair cannot replace it (turn Hardware mouse Off in Meitou's Interface settings to use the crosshair).");
+        }
 
         HoverAtCentre(player);
         if (Access.LoopWindowCentre(gameLoop) is not { } centre)

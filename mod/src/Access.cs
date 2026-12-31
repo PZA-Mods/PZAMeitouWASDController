@@ -569,7 +569,9 @@ public static class Access
     static object? s_lastHost;
     /// <summary>The GameHost last seen (TestHook's pose read-out).</summary>
     internal static object? LastHost => s_lastHost;
-    static FieldInfo? s_loopHost, s_hostPlayer;
+    static FieldInfo? s_loopHost, s_hostPlayer, s_hostConfig;
+    static PropertyInfo? s_hardwareMouse;
+    static bool s_hwMouseBound;
 
     /// <summary>
     /// The game's one PlayerInterface, read from the game loop (GameLoop's GameHost, GameHost.Player): it exists from the title on, before the
@@ -581,6 +583,26 @@ public static class Access
         if (s_loopHost?.GetValue(gameLoop) is not { } host) return null;
         s_hostPlayer ??= AccessTools.Field(host.GetType(), "Player");
         return s_hostPlayer?.GetValue(host) is { } p && p.GetType() == PlayerInterface ? p : null;
+    }
+
+    /// <summary>Whether Meitou's "Hardware mouse" setting is enabled (GameHost.Config.HardwareMouse); null when unavailable on this Meitou.</summary>
+    public static bool? HardwareMouse(object gameLoop)
+    {
+        try
+        {
+            s_loopHost ??= AccessTools.GetDeclaredFields(gameLoop.GetType()).FirstOrDefault(f => f.FieldType.FullName == "Meitou.Game.GameHost");
+            if (s_loopHost?.GetValue(gameLoop) is not { } host) return null;
+            if (!s_hwMouseBound)
+            {
+                s_hwMouseBound = true;
+                s_hostConfig = AccessTools.Field(host.GetType(), "Config");
+                if (s_hostConfig is not null)
+                    s_hardwareMouse = AccessTools.Property(s_hostConfig.FieldType, "HardwareMouse");
+            }
+            if (s_hostConfig?.GetValue(host) is not { } cfg || s_hardwareMouse is null) return null;
+            return s_hardwareMouse.GetValue(cfg) is true;
+        }
+        catch { return null; }
     }
     static FieldInfo? s_agentChannel, s_interfaceHidden;
 
