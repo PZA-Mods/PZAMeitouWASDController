@@ -1032,6 +1032,7 @@ public static class Driver
         if (!On || (Views.Current == View.Normal && flightFov <= 0.05f)) ViewLens.Release("no view");
         if (!On || Player is null || session is null)
         {
+            FirstPersonHead.Clear();
             RoofsIndoors.Frame(host, false);
             return;
         }
@@ -1040,6 +1041,7 @@ public static class Driver
             aside: session.Camera.IsFree || CameraFlick.Api.ShotBusy() || Access.PhotoModeActive(session.Camera) || s_controlled is null || ConversationPad.Open(session) || BuildPan.On);
         if (Views.Current == View.Normal)
         {
+            FirstPersonHead.Clear();
             if (flightFov > 0.05f && !ViewLens.FreeCamera && !CameraFlick.Api.ShotBusy())
                 ViewLens.FrameKick(Access.HostCamera(host), flightFov);
             return;
@@ -1047,12 +1049,14 @@ public static class Driver
 
         if (session.Camera.IsFree)
         {
+            FirstPersonHead.Clear();
             Counters.Add("view.skip_free_camera");
             return;
         }
         // a conversation (2026-11-20, Dialogue Unframed): Meitou's or that mod's speaker shot has the camera; the view comes back after
         if (ConversationPad.Open(session))
         {
+            FirstPersonHead.Clear();
             ViewLens.Release("conversation");
             Counters.Add("view.skip_conversation");
             return;
@@ -1060,6 +1064,7 @@ public static class Driver
         // build mode (0.15.7): Meitou's normal camera, moved with W A S D / the left stick (BuildPan); the view comes back when it closes
         if (BuildPan.On)
         {
+            FirstPersonHead.Clear();
             ViewLens.Release("build mode");
             Counters.Add("view.skip_build");
             return;
@@ -1068,6 +1073,7 @@ public static class Driver
         // play test's stuck camera was the view and the shots both writing it); the view comes back the frame after, on its own lens
         if (CameraFlick.Api.ShotBusy())
         {
+            FirstPersonHead.Clear();
             ViewLens.Yield();
             Counters.Add("view.skip_kit_shot");
             return;
@@ -1075,6 +1081,7 @@ public static class Driver
 
         if (s_controlled is not { } id || session.CurrentSnapshot?.Characters.FirstOrDefault(c => c.Id == id) is not { } lead)
         {
+            FirstPersonHead.Clear();
             ViewLens.Release("no character");
             Counters.Add("view.skip_no_character");
             return;

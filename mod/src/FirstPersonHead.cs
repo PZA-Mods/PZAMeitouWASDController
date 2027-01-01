@@ -44,6 +44,12 @@ public static class FirstPersonHead
     /// <summary>True once DrawKey resolved on GameHost (or GameHost.Characters on Meitou 0.26.3+).</summary>
     public static bool DrawKeyBound => s_drawKey is not null;
 
+    /// <summary>Optional render passes where head/backpack hiding is temporarily suspended (portraits, shadow cascades).</summary>
+    public static bool PortraitHookBound { get; private set; }
+    public static bool ShadowHookBound { get; private set; }
+
+    static int s_suspendDepth;
+
     /// <summary>Headless test runs only (TestHook "fphead off"): the hiding off, for a before picture in the same run.</summary>
     public static bool TestOff;
 
@@ -87,9 +93,10 @@ public static class FirstPersonHead
                 || AccessTools.Method(renderer, "Update", [typeof(System.Numerics.Vector3)]) is not { } update)
                 return "first person head: OFF (CharacterRenderer.Update / AssetPart members not found): the head stays drawn";
             harmony.Patch(update, prefix: new HarmonyMethod(typeof(FirstPersonHead), nameof(UpdatePrefix)));
-            return s_getIsBackpack is not null
+            string passNote = PatchPassSuspends(harmony, renderer);
+            return (s_getIsBackpack is not null
                 ? "first person head: hides skinned head and gear + hats and helmets on a head bone + backpacks (CharacterAsset.Rows, Meitou 0.47+)"
-                : "first person head: hides skinned head and gear + hats and helmets on a head bone (CharacterAsset.Rows, Meitou 0.47+)";
+                : "first person head: hides skinned head and gear + hats and helmets on a head bone (CharacterAsset.Rows, Meitou 0.47+)") + passNote;
         }
         if (AccessTools.Method(renderer, "HiddenFlags") is { } flags && s_getShared is not null && s_getIsBody is not null)
         {
@@ -104,9 +111,77 @@ public static class FirstPersonHead
             harmony.Patch(shows, postfix: new HarmonyMethod(holder.GetMethod("Postfix")!));
             parts.Add("hats and helmets on a head bone (ShowsNow)");
         }
+        if (parts.Count > 0) PatchPassSuspends(harmony, renderer);
         return parts.Count == 0 || s_states is null || s_stateAsset is null
             ? "first person head: OFF (the renderer's members not found): the head stays drawn"
             : "first person head: hides " + string.Join(" + ", parts);
+    }
+
+    /// <summary>Hooks DrawPortraits and shadow-cascade passes (PrepareDepth / DrawDepth) so portraits and ground shadows keep the head.</summary>
+    static string PatchPassSuspends(Harmony harmony, Type renderer)
+    {
+        var kept = new List<string>();
+        var portraits = AccessTools.Method(renderer, "DrawPortraits", Type.EmptyTypes);
+        if (portraits is not null)
+        {
+            harmony.Patch(portraits,
+                prefix: new HarmonyMethod(typeof(FirstPersonHead), nameof(SuspendPrefix)),
+                finalizer: new HarmonyMethod(typeof(FirstPersonHead), nameof(ResumeFinalizer)));
+            PortraitHookBound = true;
+            kept.Add("portraits");
+        }
+        bool shadow = false;
+        var prepDepth = AccessTools.Method(renderer, "PrepareDepth");
+        if (prepDepth is not null)
+        {
+            harmony.Patch(prepDepth,
+                prefix: new HarmonyMethod(typeof(FirstPersonHead), nameof(SuspendPrefix)),
+                finalizer: new HarmonyMethod(typeof(FirstPersonHead), nameof(ResumeFinalizer)));
+            shadow = true;
+        }
+        var drawDepth = AccessTools.Method(renderer, "DrawDepth");
+        if (drawDepth is not null && drawDepth.GetParameters().Any(p => p.Name == "cascade" && p.ParameterType == typeof(int)))
+        {
+            harmony.Patch(drawDepth,
+                prefix: new HarmonyMethod(typeof(FirstPersonHead), nameof(DrawDepthPrefix)),
+                finalizer: new HarmonyMethod(typeof(FirstPersonHead), nameof(DrawDepthFinalizer)));
+            shadow = true;
+        }
+        ShadowHookBound = shadow;
+        if (shadow) kept.Add("shadows");
+        return kept.Count > 0 ? "; kept in " + string.Join(" & ", kept) : "";
+    }
+
+    static void SuspendPrefix()
+    {
+        try
+        {
+            if (s_suspendDepth++ == 0) HeadRows.Suspend();
+        }
+        catch (Exception e) { Log.Exception("first person head suspend", e); }
+    }
+
+    static Exception? ResumeFinalizer(Exception? __exception)
+    {
+        try
+        {
+            if (s_suspendDepth > 0 && --s_suspendDepth == 0) HeadRows.Resume();
+        }
+        catch (Exception e) { Log.Exception("first person head resume", e); }
+        return __exception;
+    }
+
+    static void DrawDepthPrefix(int cascade, out bool __state)
+    {
+        __state = cascade >= 0;
+        if (!__state) return;
+        SuspendPrefix();
+    }
+
+    static Exception? DrawDepthFinalizer(bool __state, Exception? __exception)
+    {
+        if (__state) ResumeFinalizer(null);
+        return __exception;
     }
 
     /// <summary>CharacterRenderer.Update prefix (Meitou 0.47+): the marks follow the look hidden now, its age checked, before parts are placed.</summary>
@@ -180,6 +255,20 @@ public static class FirstPersonHead
             }
         }
 
+        /// <summary>Temporarily unmarks the active rows during portrait / shadow-cascade passes so the head renders there.</summary>
+        internal static void Suspend()
+        {
+            if (s_marked is { } cur && s_added.Count > 0)
+                foreach (var (i, hidden, traits) in s_added) Change(cur, i, hidden, traits, on: false);
+        }
+
+        /// <summary>Restores the active marks after a portrait / shadow-cascade pass finishes.</summary>
+        internal static void Resume()
+        {
+            if (s_marked is { } cur && s_added.Count > 0)
+                foreach (var (i, hidden, traits) in s_added) Change(cur, i, hidden, traits, on: true);
+        }
+
         static void Change(Array rows, int i, uint hidden, uint traits, bool on)
         {
             object row = rows.GetValue(i)!;
@@ -214,6 +303,13 @@ public static class FirstPersonHead
         return Expression.Lambda<Func<object, bool>>(body, p).Compile();
     }
 
+    /// <summary>Clears any active head/backpack hide immediately (leaving first person, entering dialogue, build mode, Kit shot).</summary>
+    internal static void Clear()
+    {
+        s_asset = null;
+        s_hideHead = s_hideBackpack = false;
+    }
+
     /// <summary>Driver.OnFrame (host thread): the steered character's asset while its head or backpack should be hidden, else nothing.</summary>
     internal static void Frame(object host, bool wanted, global::Meitou.Simulation.CharacterId lead) => Frame(host, wanted, false, lead);
 
@@ -221,8 +317,7 @@ public static class FirstPersonHead
     {
         if (!hideHead && !hideBackpack)
         {
-            s_asset = null;
-            s_hideHead = s_hideBackpack = false;
+            Clear();
             return;
         }
         var asset = AssetOf(host, lead);
@@ -256,7 +351,7 @@ public static class FirstPersonHead
     /// <summary>HiddenFlags postfix: the steered character's body and skinned gear drawn headless (zero-alloc fast path when idle).</summary>
     static void FlagsPostfix(object part, object asset, ref uint __result)
     {
-        if (!s_hideHead || s_asset is null || !ReferenceEquals(asset, s_asset)) return;
+        if (s_suspendDepth > 0 || !s_hideHead || s_asset is null || !ReferenceEquals(asset, s_asset)) return;
         if (!Fresh(Interlocked.Read(ref s_setAt), Environment.TickCount64)) return;
         if (s_getIsBody!(part) || s_getShared!(part)) __result |= s_headlessFlag;
     }
@@ -275,7 +370,7 @@ public static class FirstPersonHead
 
         public static void Postfix(object __0, in TLive __1, ref bool __result)
         {
-            if (!__result || s_asset is null) return;
+            if (s_suspendDepth > 0 || !__result || s_asset is null) return;
             if (!ReferenceEquals(s_getAsset!(in __1), s_asset)) return;
             if (!Fresh(Interlocked.Read(ref s_setAt), Environment.TickCount64)) return;
             if (s_hideBackpack && s_getIsBackpack is not null && s_getIsBackpack(__0)) { __result = false; return; }
