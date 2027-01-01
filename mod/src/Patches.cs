@@ -225,7 +225,7 @@ public static class Patches
         {
             if (Driver.InJoinedGame()) return true;   // a joined multiplayer game without net shim: the game's hotkeys as they are
             bool free = Driver.Player is not null && Access.View(Driver.Player)?.Camera.IsFree == true;
-            bool jumpI = Driver.JumpOn && Driver.JumpChord(Driver.Settings.JumpKey) == (Key.I, false);   // Shift+I jumps, not the inventory
+            bool jumpI = Driver.JumpOn && Driver.JumpBinding(Driver.Settings.JumpKey) == new Driver.JumpBind(Key.I, true, false, false);   // Shift+I jumps, not the inventory
             if (SwallowGameHotkey(Driver.On, shift, key, free, Driver.FlightOn, jumpI))
             {
                 Counters.Add("hotkey.swallowed." + key);

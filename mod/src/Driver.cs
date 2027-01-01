@@ -118,10 +118,10 @@ public static class Driver
         }
         // Shift+Enter off the gun: board the nearest vehicle of deseven's VehicleFramework on foot, get out while riding (VehicleDrive)
         else if (shift && !ctrl && !alt && input.WasPressed(Key.Enter)) VehicleDrive.BoardOrLeavePressed = true;
-        // the jump key (a setting since 2026-12-10: Shift+U went to PZA's Supply Lines' Supply Ledger): Shift+I, or Ctrl+Shift+U
-        var (jumpLetter, jumpCtrl) = JumpChord(Settings.JumpKey);
-        if (shift && ctrl == jumpCtrl && !alt && input.WasPressed(jumpLetter) && JumpOn) s_jumpPressed = true;
-        // Shift+Space jumps without pausing: Meitou reads Pause from this tick's actions (WorldSession), so the press is taken out here
+        // the jump key (Shift+Space default, or any single key / chord chosen in Settings > Mods > Jump key)
+        var jb = JumpBinding(Settings.JumpKey);
+        if (!editing && JumpOn && JumpMatches(jb, shift, ctrl, alt, input.WasPressed(jb.Key))) s_jumpPressed = true;
+        // Shift+Space (or plain Space when Space is chosen) jumps without pausing: Meitou reads Pause from this tick's actions (WorldSession)
         if (SwallowPause(On, JumpOn, editing, shift, ctrl, alt, input.WasPressed(Key.Space), Settings.JumpKey))
         {
             Access.SetAction(state, InputAction.Pause, false, false, false);
@@ -1710,30 +1710,66 @@ public static class Driver
     /// <summary>The jump is on: the Jump setting, and this Meitou can play it (JumpSystem.Registered).</summary>
     public static bool JumpOn => Settings.Jump != "Off" && JumpSystem.Registered;
 
-    /// <summary>The jump key's letter and whether Ctrl goes with Shift: "Ctrl+Shift+U", or Shift+I for anything else (the default). Pure.</summary>
-    public static (Key Letter, bool Ctrl) JumpChord(string? setting) => setting switch
+    /// <summary>Parsed jump key binding (key + required modifiers). Pure.</summary>
+    public readonly record struct JumpBind(Key Key, bool Shift, bool Ctrl, bool Alt)
     {
-        "Ctrl+Shift+U" => (Key.U, true),
-        "Shift+I" => (Key.I, false),
-        _ => (Key.Space, false),
-    };
+        public string Display => (Ctrl ? "Ctrl+" : "") + (Alt ? "Alt+" : "") + (Shift ? "Shift+" : "") + Key;
+    }
 
     /// <summary>
-    /// Whether this tick's Pause press is dropped: Shift+Space is the jump key, WASD and the jump are on, nothing types, Shift (no Ctrl / Alt) is
-    /// held and Space went down. Plain Space, or Shift+Space with WASD or the jump off, still pauses. Pure: the check.
+    /// Parses <see cref="DcSettings.JumpKey"/>: supports Shift+Space (default), Space, LeftShift, RightShift, LeftControl, LeftAlt,
+    /// single letters, or any "[Ctrl+][Alt+][Shift+]&lt;Key&gt;". Invalid/empty or legacy "Shift+U" (Supply Lines' ledger) reads as Shift+Space. Pure.
     /// </summary>
-    public static bool SwallowPause(bool on, bool jumpOn, bool editing, bool shift, bool ctrl, bool alt, bool spacePressed, string? jumpKey) =>
-        on && jumpOn && !editing && shift && !ctrl && !alt && spacePressed && JumpChord(jumpKey) == (Key.Space, false);
+    public static JumpBind JumpBinding(string? setting)
+    {
+        if (string.IsNullOrWhiteSpace(setting)) return new(Key.Space, true, false, false);
+        string trimmed = setting.Trim();
+        if (string.Equals(trimmed, "Shift+U", StringComparison.OrdinalIgnoreCase)) return new(Key.Space, true, false, false);
+        bool shift = false, ctrl = false, alt = false;
+        var parts = trimmed.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 0) return new(Key.Space, true, false, false);
+        for (int i = 0; i < parts.Length - 1; i++)
+        {
+            if (parts[i].Equals("Shift", StringComparison.OrdinalIgnoreCase)) shift = true;
+            else if (parts[i].Equals("Ctrl", StringComparison.OrdinalIgnoreCase) || parts[i].Equals("Control", StringComparison.OrdinalIgnoreCase)) ctrl = true;
+            else if (parts[i].Equals("Alt", StringComparison.OrdinalIgnoreCase)) alt = true;
+            else return new(Key.Space, true, false, false);
+        }
+        if (!Enum.TryParse<Key>(parts[^1], ignoreCase: true, out var key) || !Enum.IsDefined(key))
+            return new(Key.Space, true, false, false);
+        return new(key, shift, ctrl, alt);
+    }
+
+    /// <summary>Whether this tick's key press and modifier state match <paramref name="jb"/> (handles binding modifier keys like LeftShift directly). Pure.</summary>
+    public static bool JumpMatches(JumpBind jb, bool shift, bool ctrl, bool alt, bool keyPressed)
+    {
+        if (!keyPressed) return false;
+        bool shiftOk = jb.Key is Key.LeftShift or Key.RightShift ? true : shift == jb.Shift;
+        bool ctrlOk = jb.Key is Key.LeftControl or Key.RightControl ? true : ctrl == jb.Ctrl;
+        bool altOk = jb.Key is Key.LeftAlt or Key.RightAlt ? true : alt == jb.Alt;
+        return shiftOk && ctrlOk && altOk;
+    }
+
+    /// <summary>Legacy chord helper kept for existing checks: key and whether Ctrl goes with Shift. Pure.</summary>
+    public static (Key Letter, bool Ctrl) JumpChord(string? setting)
+    {
+        var jb = JumpBinding(setting);
+        return (jb.Key, jb.Ctrl);
+    }
+
+    /// <summary>
+    /// Whether this tick's Pause press is dropped: Space is the jump key (Shift+Space or plain Space), WASD and the jump are on, nothing types,
+    /// the binding's modifiers match, and Space went down. Pure: the check.
+    /// </summary>
+    public static bool SwallowPause(bool on, bool jumpOn, bool editing, bool shift, bool ctrl, bool alt, bool spacePressed, string? jumpKey)
+    {
+        if (!on || !jumpOn || editing || !spacePressed) return false;
+        var jb = JumpBinding(jumpKey);
+        return jb.Key == Key.Space && shift == jb.Shift && ctrl == jb.Ctrl && alt == jb.Alt;
+    }
 
     /// <summary>The jump key as the texts name it.</summary>
-    public static string JumpKeyName
-    {
-        get
-        {
-            var (letter, ctrl) = JumpChord(Settings?.JumpKey);
-            return (ctrl ? "Ctrl+Shift+" : "Shift+") + letter;
-        }
-    }
+    public static string JumpKeyName => JumpBinding(Settings?.JumpKey).Display;
     /// <summary>Climbing is on: the setting, off unless the player turns it on (2026-12-27, a test).</summary>
     public static bool ClimbOn => Settings.Climb == "On";
 

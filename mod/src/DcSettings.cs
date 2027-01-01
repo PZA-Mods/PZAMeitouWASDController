@@ -70,7 +70,7 @@ public sealed class DcSettings
     /// inventory) or Ctrl+Shift+U (the user's own idea). Shift+Space (the user, 2026-12-10: "What if we could do Shift+Spacebar without
     /// pausing the game?") is the default: WASD drops the game's Pause press while Shift is held and the jump is on (Driver.SwallowPause);
     /// plain Space still pauses. Anything else reads as the default (Driver.JumpChord).</summary>
-    [Setting(Strings.En.JumpKeyLabel, Hint = Strings.En.JumpKeyHint, Options = ["Shift+Space", "Shift+I", "Ctrl+Shift+U"])]
+    [Setting(Strings.En.JumpKeyLabel, Hint = Strings.En.JumpKeyHint, Options = ["Shift+Space", "Space", "LeftShift", "RightShift", "LeftControl", "LeftAlt", "Q", "E", "C", "X", "Shift+I", "Ctrl+Shift+U"])]
     public string JumpKey { get; set; } = "Shift+Space";
 
     /// <summary>The glider (user 2026-11-22: "LIKE A BREATH OF THE WILD GLIDER"): the jump key in the air or at a drop's
