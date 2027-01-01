@@ -1953,6 +1953,25 @@ public static class Driver
         return true;
     }
 
+    /// <summary>Default human PathAcceleration in Meitou (24 * 10 world units/s^2) and the upper cap for auto-scaled steer reach (40 m).</summary>
+    public const float DefaultPathAccel = 240f, MaxAutoSteer = 400f;
+
+    /// <summary>
+    /// Effective steering reach (pure): at least <paramref name="baseReach"/> (clamped to MinSteer..MaxSteer), extended up to
+    /// <see cref="MaxAutoSteer"/> when <paramref name="topSpeed"/> exceeds what Meitou's braking-into-waypoint rule
+    /// (<c>MovementSystem.StopSpeed</c>) allows at <paramref name="baseReach"/> (e.g. Murim Overhaul / Scout Legs speed boosts).
+    /// </summary>
+    public static float SteerReach(float baseReach, float topSpeed, float acceleration = DefaultPathAccel, float dt = 1f / 30f)
+    {
+        float b = float.IsFinite(baseReach) ? Math.Clamp(baseReach, DcSettings.MinSteer, DcSettings.MaxSteer) : 40f;
+        if (!float.IsFinite(topSpeed) || topSpeed <= 0f) return b;
+        float a = float.IsFinite(acceleration) && acceleration > 10f ? acceleration : DefaultPathAccel;
+        float tickDt = float.IsFinite(dt) && dt > 0f ? Math.Clamp(dt, 0.005f, 0.2f) : 1f / 30f;
+        float need = (topSpeed * topSpeed / (2f * a) + 2f * topSpeed * tickDt) * 1.25f;
+        if (!float.IsFinite(need)) return MaxAutoSteer;
+        return MathF.Max(b, MathF.Min(need, MaxAutoSteer));
+    }
+
     /// <summary>A move order a few metres ahead along the camera's heading (StrategyCamera.Move's axes on X/Z).</summary>
     static void Steer(SessionView session, CharacterSnapshot lead)
     {
@@ -1972,7 +1991,13 @@ public static class Driver
         var forward = new Vector2(-MathF.Sin(yaw), -MathF.Cos(yaw));
         var right = new Vector2(MathF.Cos(yaw), -MathF.Sin(yaw));
         var dir = TestHook.Hold ?? Vector2.Normalize(forward * s_intent.Y + right * s_intent.X);
-        float reach = Math.Clamp(Settings.SteerDistance, DcSettings.MinSteer, DcSettings.MaxSteer);
+        float topSpeed = s_speed, accel = DefaultPathAccel;
+        if (session.LocalWorld is { } sw && sw.Characters.TryResolveNext(lead.Id, out int sSlot))
+        {
+            topSpeed = MathF.Max(topSpeed, sw.Characters.Previous[sSlot].MaxSpeed);
+            if (sw.Characters.Cold(sSlot)?.Race?.PathfindAcceleration is > 0f and var pa) accel = pa * 10f;
+        }
+        float reach = SteerReach(Settings.SteerDistance, topSpeed, accel, session.TickSeconds);
         // 0.10.2 (ledge-fall): with Ledges on Fall a step aims at the lip itself, and a push outward at the lip starts a tumble (LedgeRules).
         bool fall = Settings.Ledges == "Fall" && LedgePatch.Installed;
         if (Settings.Ledges == "Fall" && !LedgePatch.Installed) Counters.Add("ledge.fall_unavailable");
