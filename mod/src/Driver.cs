@@ -1318,7 +1318,7 @@ public static class Driver
             RequestJump(session, lead);
         }
         bool holdingJump = session.LocalWorld is { } jw
-            ? JumpSystem.PlayingClip(jw, lead.Id, jw.Tick) is { } playing && !JumpRules.Stride(playing)
+            ? JumpSystem.HoldsSteer(jw, lead.Id, jw.Tick)
             : session.IsJumping(lead.Id);
         if (holdingJump)   // a stride jump: the walk or run goes on
         {

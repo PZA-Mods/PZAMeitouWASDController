@@ -61,12 +61,17 @@ public sealed class JumpSystem : ITickSystem, IStateHashed
 
     static JumpSystem? Of(object? world) => world is not null && s_byWorld.TryGetValue(world, out var s) ? s : null;
 
-    /// <summary>The character playing a jump now in <paramref name="world"/>, for the host (it steers nobody during the clip); false when none.</summary>
+    /// <summary>The character playing a jump now in <paramref name="world"/>; false when none.</summary>
     public static bool Jumping(object world, CharacterId id, long tick) => PlayingClip(world, id, tick) is not null;
 
+    /// <summary>Whether <paramref name="id"/>'s jump currently holds WASD steering (non-stride jumps before touch-down).</summary>
+    public static bool HoldsSteer(object world, CharacterId id, long tick) =>
+        Of(world) is { } s && s._playing.TryGetValue(id, out var p) && JumpRules.HoldsSteer(p.Clip, p.Quick, p.Start, p.Ticks, tick);
+
+    /// <summary>Characters whose jump holds WASD steering (published in WasdView.Jumping for joined MP: excludes Walk/Run stride jumps and releases at Landing).</summary>
     public static CharacterId[] ActiveIds(World world) =>
         Of(world) is { } s && s._playing.Count > 0
-            ? s._playing.Where(kv => world.Tick < kv.Value.Start + kv.Value.Ticks).Select(kv => kv.Key).ToArray()
+            ? s._playing.Where(kv => JumpRules.HoldsSteer(kv.Value.Clip, kv.Value.Quick, kv.Value.Start, kv.Value.Ticks, world.Tick)).Select(kv => kv.Key).ToArray()
             : [];
 
     public static void ResetWorld(World world) { if (Of(world) is { } s) s._playing.Clear(); }

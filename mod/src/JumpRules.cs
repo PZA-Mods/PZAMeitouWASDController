@@ -92,11 +92,25 @@ public static class JumpRules
     public const float MovingSpeed = 8f, RunSpeed = 30f;
 
     /// <summary>
-    /// Play test 2026-11-20 ("the recovery feels slow"): each jump opens with a 0.67 s crouch and stands back up for 1.1 s after touch-down.
-    /// A jump while the player pushes a direction starts QuickLead before take-off (most of the crouch skipped), and every jump hands control
-    /// back ControlAfterLanding after touch-down: Meitou's own walk or idle takes over from there.
+    /// Play test 2026-11-20 ("the recovery feels slow") + 2027-01-01 MP landing hang: each jump opens with a 0.67 s crouch and stands back up
+    /// for 1.1 s after touch-down. A pushed jump starts QuickLead before take-off (most of the crouch skipped), and every jump ends its clip
+    /// ControlAfterLanding (0.08 s) after touch-down so Meitou's 0.20 s fade-out (which freezes non-looping whole-body clip time) begins right
+    /// at landing instead of holding a frozen crouch; steering releases at Landing via <see cref="HoldsSteer"/>.
     /// </summary>
-    public const float QuickLead = 0.2f, ControlAfterLanding = 0.25f;
+    public const float QuickLead = 0.2f, ControlAfterLanding = 0.08f;
+
+    /// <summary>
+    /// Whether a playing jump still holds WASD steering at <paramref name="tick"/>: false for stride jumps (Walk/Run keep walking/running),
+    /// and false once the clip reaches touch-down (<see cref="Landing"/>) so movement and MP commands resume immediately without hanging in
+    /// the post-landing crouch fade-out.
+    /// </summary>
+    public static bool HoldsSteer(JumpClip c, bool quick, long start, int ticks, long tick)
+    {
+        if (c == JumpClip.None || Stride(c)) return false;
+        if (Progress(start, ticks, tick) is not { } window) return false;
+        float clipTime = ClipProgress(c, quick, window) * Length(c);
+        return clipTime < Landing(c);
+    }
 
     /// <summary>Where in the clip the jump starts (seconds): QuickLead before take-off for a quick (pushed) jump, else 0.</summary>
     public static float From(JumpClip c, bool quick) => quick && Takeoff(c) > QuickLead ? Takeoff(c) - QuickLead : 0;
