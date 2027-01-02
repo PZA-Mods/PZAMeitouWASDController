@@ -1,8 +1,9 @@
 // PZA's WASD Control (Meitou). Author: PZA. Licence: GPLv3 or later.
 // The views' crosshair (user, 2026-11-17: the native arrow as the crosshair, "which I HATE"): while mouse-look is on, the plain arrow pointer
 // is drawn as a small cross at the pinned point instead. The game's action pointers (talk, loot, attack, door, ...) still show there, since
-// they say what a click does. A prefix on UiPainter.DrawPointer (the software pointer, drawn last in the frame, GameLoop.DrawPointer); with
-// Windows' hardware cursor Meitou draws no software pointer and this does nothing.
+// they say what a click does. A prefix on UiTextureStore.DrawPointer (or UiPainter.DrawPointer on older Meitou); with Hardware mouse or Frame
+// Generation, GameLoop.DrawPointer skips PointerPanel.DrawPointer, so a postfix on GameLoop.DrawPointer invokes it during mouse-look (keeping
+// ManualCombat's PointerView.DrawPointer patch and action pointers intact) and suppresses Enhanced Hardware mouse's beside icon while pinned.
 using System.Numerics;
 using System.Reflection;
 using HarmonyLib;
@@ -17,10 +18,23 @@ public static class Crosshair
     /// <summary>The type whose DrawPointer got the prefix (UiTextureStore on 0.27.1-nightly.20261211+, else UiPainter); empty when none.</summary>
     public static string Patched { get; private set; } = "";
 
+    /// <summary>True when GameLoop.DrawPointer's Hardware mouse / Frame Generation fallback postfix is patched.</summary>
+    public static bool HardwarePatched { get; private set; }
+
     static FieldInfo? s_overlay;
     static MethodInfo? s_rect, s_flush;
 
-    /// <summary>Patches UiPainter.DrawPointer when every member is there; a line saying what happened. Optional: without it the arrow stays.</summary>
+    // Hardware mouse / Frame Generation fallback (GameLoop.DrawPointer skips PointerPanel.DrawPointer when either is on).
+    static FieldInfo? s_loopOverlay, s_loopFrameGen, s_loopPhoto, s_sizeX, s_sizeY;
+    static PropertyInfo? s_frameGenWanted, s_photoActive, s_pointerPanel, s_pointerName, s_fpMouse, s_fpAt, s_fpOverWorld, s_fpFreeLook;
+    static MethodInfo? s_panelDrawPointer;
+    static int s_panelDrawParamCount;
+
+    /// <summary>Whether the close-view crosshair needs to invoke PointerPanel.DrawPointer itself after GameLoop.DrawPointer skipped it.</summary>
+    public static bool NeedsHardwareFallback(bool lookOn, bool freeLook, bool hardwareMouse, bool frameGenWanted) =>
+        lookOn && !freeLook && (hardwareMouse || frameGenWanted);
+
+    /// <summary>Patches UiTextureStore/UiPainter.DrawPointer and (optionally) GameLoop.DrawPointer for Hardware mouse / Frame Gen.</summary>
     public static string Apply(Harmony h)
     {
         // Meitou 0.27.1-nightly.20261211+ ("Extract UiTextureStore"): the game draws the pointer through UiTextureStore.DrawPointer
@@ -38,7 +52,89 @@ public static class Crosshair
 
         h.Patch(draw, prefix: new HarmonyMethod(AccessTools.Method(typeof(Crosshair), nameof(DrawPointerPrefix))));
         Patched = painter!.Name;
-        return "patched " + painter.Name + ".DrawPointer prefix (crosshair)";
+        string hw = ApplyHardwareFallback(h);
+        return "patched " + painter.Name + ".DrawPointer prefix (crosshair)" + hw;
+    }
+
+    static string ApplyHardwareFallback(Harmony h)
+    {
+        HardwarePatched = false;
+        var loopType = AccessTools.TypeByName("Meitou.Game.Host.GameLoop");
+        var drawLoop = loopType is null ? null : AccessTools.Method(loopType, "DrawPointer");
+        if (loopType is null || drawLoop is null) return "";
+
+        var ps = drawLoop.GetParameters();
+        if (ps.Length != 2) return "";
+        var sizeType = ps[0].ParameterType;
+        var fpType = ps[1].ParameterType;
+
+        s_sizeX = AccessTools.Field(sizeType, "X");
+        s_sizeY = AccessTools.Field(sizeType, "Y");
+        s_fpMouse = AccessTools.Property(fpType, "Mouse");
+        s_fpAt = AccessTools.Property(fpType, "At");
+        s_fpOverWorld = AccessTools.Property(fpType, "OverWorld");
+        s_fpFreeLook = AccessTools.Property(fpType, "FreeLook");
+
+        s_pointerPanel = Access.PlayerInterface is null ? null : AccessTools.Property(Access.PlayerInterface, "PointerPanel");
+        var panelType = s_pointerPanel?.PropertyType;
+        s_pointerName = panelType is null ? null : AccessTools.Property(panelType, "PointerName");
+        s_panelDrawPointer = panelType is null ? null : AccessTools.Method(panelType, "DrawPointer");
+        s_panelDrawParamCount = s_panelDrawPointer?.GetParameters().Length ?? 0;
+
+        if (s_sizeX is null || s_sizeY is null || s_fpMouse is null || s_fpAt is null || s_fpOverWorld is null || s_fpFreeLook is null
+            || s_pointerPanel is null || s_pointerName is null || s_panelDrawPointer is null || s_panelDrawParamCount is not (4 or 5))
+            return "";
+
+        s_loopOverlay = AccessTools.Field(loopType, "_overlay");
+        s_loopFrameGen = AccessTools.Field(loopType, "_frameGen");
+        s_frameGenWanted = s_loopFrameGen is null ? null : AccessTools.Property(s_loopFrameGen.FieldType, "Wanted");
+        s_loopPhoto = AccessTools.Field(loopType, "_photo");
+        s_photoActive = s_loopPhoto is null ? null : AccessTools.Property(s_loopPhoto.FieldType, "Active");
+
+        h.Patch(drawLoop, postfix: new HarmonyMethod(AccessTools.Method(typeof(Crosshair), nameof(DrawLoopPointerPostfix))));
+        var beside = AccessTools.Method(panelType, "DrawPointerBeside");
+        if (beside is not null)
+            h.Patch(beside, prefix: new HarmonyMethod(AccessTools.Method(typeof(Crosshair), nameof(DrawPointerBesidePrefix))));
+
+        HardwarePatched = true;
+        return beside is not null
+            ? "; GameLoop.DrawPointer postfix + PointerView.DrawPointerBeside prefix (hardware mouse / frame gen crosshair)"
+            : "; GameLoop.DrawPointer postfix (hardware mouse / frame gen crosshair)";
+    }
+
+    static bool DrawPointerBesidePrefix() => !Look.On;
+
+    static void DrawLoopPointerPostfix(object __instance, [HarmonyArgument(0)] object size, [HarmonyArgument(1)] object pointer)
+    {
+        try
+        {
+            if (!Look.On) return;
+            if (s_loopOverlay is not null && s_loopOverlay.GetValue(__instance) is null) return;
+            if (pointer is null || size is null || s_fpMouse!.GetValue(pointer) is null) return;
+
+            bool freeLook = s_fpFreeLook!.GetValue(pointer) is true;
+            bool hw = Access.HardwareMouse(__instance) == true;
+            bool fg = s_loopFrameGen is not null && s_frameGenWanted is not null
+                && s_loopFrameGen.GetValue(__instance) is { } fgObj && s_frameGenWanted.GetValue(fgObj) is true;
+            if (!NeedsHardwareFallback(Look.On, freeLook, hw, fg)) return;
+
+            if (Access.LoopPlayer(__instance) is not { } player || s_pointerPanel?.GetValue(player) is not { } panel) return;
+            if (s_fpAt!.GetValue(pointer) is not Vector2 at) return;
+            if (s_sizeX!.GetValue(size) is not int w || s_sizeY!.GetValue(size) is not int h || w <= 0 || h <= 0) return;
+
+            bool overWorld = s_fpOverWorld!.GetValue(pointer) is true;
+            bool photo = s_loopPhoto is not null && s_photoActive is not null
+                && s_loopPhoto.GetValue(__instance) is { } ph && s_photoActive.GetValue(ph) is true;
+            string name = overWorld && !photo && s_pointerName?.GetValue(panel) is string pn ? pn : "arrow";
+
+            object?[] args = s_panelDrawParamCount == 5 ? [name, at, w, h, null] : [name, at, w, h];
+            s_panelDrawPointer!.Invoke(panel, args);
+            Counters.Add("look.crosshair_hw");
+        }
+        catch (Exception e)
+        {
+            Log.Exception("crosshair.hw", e);
+        }
     }
 
     static bool DrawPointerPrefix(object __instance, string name, Vector2 mouse, int width, int height, object? pass)

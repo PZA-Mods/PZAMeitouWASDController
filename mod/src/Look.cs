@@ -163,7 +163,9 @@ public static class Look
         {
             s_hwMouseLogged = true;
             Counters.Add("look.hardware_mouse");
-            Log.Line("WASD Control: Meitou's Hardware mouse is ON; Meitou uses the Windows cursor instead of its software pointer, so the close-view crosshair cannot replace it (turn Hardware mouse Off in Meitou's Interface settings to use the crosshair).");
+            Log.Line(Crosshair.HardwarePatched
+                ? "WASD Control: Meitou's Hardware mouse is ON; drawing the close-view crosshair over it."
+                : "WASD Control: Meitou's Hardware mouse is ON; Meitou uses the Windows cursor instead of its software pointer, so the close-view crosshair cannot replace it (turn Hardware mouse Off in Meitou's Interface settings to use the crosshair).");
         }
 
         HoverAtCentre(player);
